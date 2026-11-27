@@ -2,7 +2,7 @@
 <resources>
     <color name="brand">#44685F</color>
     <color name="brand_on">#FFFFFF</color>
-    <color name="ic_launcher_background">#F6EFE6</color>
+    <color name="ic_launcher_background">#A9BBA6</color>
     <color name="reader_scrim">#F2181818</color>
     <color name="reader_bg">#121212</color>
     <!-- 顶/底栏：取自 ReadEra 截图的深青 -->
