@@ -99,8 +99,8 @@ class ReaderActivity : AppCompatActivity() {
 
         /** 全屏时右上角"加/删书签"热区的边长；用 dp 是为了不同机型手感和一致 */
         private const val BOOKMARK_CORNER_DP = 78f
-        /** 全屏时屏幕右下角那块"点一下开缩略图"的区域，比书签角略大一点 */
-        private const val THUMBS_CORNER_DP = 96f
+        /** 全屏时"点一下开缩略图"的快捷角：48dp 见方，就是个贴边小按钮的触摸区 */
+        private const val THUMBS_CORNER_DP = 48f
     }
 
     private lateinit var b: ActivityReaderBinding
