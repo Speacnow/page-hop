@@ -99,6 +99,8 @@ class ReaderActivity : AppCompatActivity() {
 
         /** 全屏时右上角"加/删书签"热区的边长；用 dp 是为了不同机型手感和一致 */
         private const val BOOKMARK_CORNER_DP = 78f
+        /** 全屏时屏幕右下角那块"点一下开缩略图"的区域，比书签角略大一点 */
+        private const val THUMBS_CORNER_DP = 96f
     }
 
     private lateinit var b: ActivityReaderBinding
@@ -118,6 +120,10 @@ class ReaderActivity : AppCompatActivity() {
      * 下次打开就跳回第一页了。
      */
     private var restoring = true
+
+    /** 点空缝时记下的按下点（屏幕坐标），抬手时用它判断是不是"点了一下" */
+    private var gapTapX = 0f
+    private var gapTapY = 0f
 
     private val main = Handler(Looper.getMainLooper())
     private val persistRunnable = Runnable { persistNow() }
@@ -265,7 +271,25 @@ class ReaderActivity : AppCompatActivity() {
 
         // 用户一碰屏幕就认为恢复完成，之后滚动才算数
         b.pageList.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) restoring = false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    restoring = false
+                    gapTapX = e.rawX
+                    gapTapY = e.rawY
+                }
+                // 点在页与页之间的缝里（没落到 PageView 上）时，PageView 那边收不到回掉，
+                // 这里兜一层：全屏下右下角的点击照样开缩略图
+                MotionEvent.ACTION_UP -> {
+                    val dx = e.rawX - gapTapX
+                    val dy = e.rawY - gapTapY
+                    val slop = 24 * resources.displayMetrics.density
+                    if (!barsVisible && dx * dx + dy * dy < slop * slop &&
+                        inThumbsCorner(e.rawX, e.rawY)
+                    ) {
+                        showThumbMap()
+                    }
+                }
+            }
             false
         }
 
@@ -341,6 +365,8 @@ class ReaderActivity : AppCompatActivity() {
                     penMode -> toggleBars()
                     // 全屏（没有工具栏）时点屏幕右上角：给这一页加 / 删书签
                     !barsVisible && inBookmarkCorner(rx, ry) -> toggleBookmark(page)
+                    // 全屏时点屏幕右下角：直接开缩略图地图（批注模式下不生效，那里是翻页按钮的地盘）
+                    !barsVisible && inThumbsCorner(rx, ry) -> showThumbMap()
                     // 非批注 + 开了触摸翻页：四条边翻页，中间一半开关工具栏
                     UiPrefs.tapPaging -> handleZoneTap(rx, ry)
                     else -> toggleBars()
@@ -1177,6 +1203,14 @@ class ReaderActivity : AppCompatActivity() {
     private fun inBookmarkCorner(x: Float, y: Float): Boolean {
         val size = BOOKMARK_CORNER_DP * resources.displayMetrics.density
         return x >= resources.displayMetrics.widthPixels - size && y <= size
+    }
+
+    /** 全屏时右下角那块"点一下开缩略图"的区域 */
+    private fun inThumbsCorner(x: Float, y: Float): Boolean {
+        val dm = resources.displayMetrics
+        val size = THUMBS_CORNER_DP * dm.density
+        val h = if (b.root.height > 0) b.root.height.toFloat() else dm.heightPixels.toFloat()
+        return x >= dm.widthPixels - size && y >= h - size
     }
 
     private fun toggleBookmark(page: Int = currentPage) {
