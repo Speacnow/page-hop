@@ -108,6 +108,7 @@ class SettingsActivity : AppCompatActivity() {
         b.swFlipHint.setTextColor(0xFFFFFFFF.toInt())
         b.swCorner.setTextColor(0xFFFFFFFF.toInt())
         b.swTapPaging.setTextColor(0xFFFFFFFF.toInt())
+        b.swThumbsCorner.setTextColor(0xFFFFFFFF.toInt())
     }
 
     private fun setupAlpha() {
@@ -238,7 +239,7 @@ class SettingsActivity : AppCompatActivity() {
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(0x66005E78, 0x339E9E9E),
         )
-        for (sw in arrayOf(b.swFlipHint, b.swCorner, b.swTapPaging)) {
+        for (sw in arrayOf(b.swFlipHint, b.swCorner, b.swTapPaging, b.swThumbsCorner)) {
             sw.thumbTintList = thumbs
             sw.trackTintList = tracks
         }
@@ -254,6 +255,9 @@ class SettingsActivity : AppCompatActivity() {
 
         b.swCorner.isChecked = UiPrefs.cornerButton
         b.swCorner.setOnCheckedChangeListener { _, on -> UiPrefs.setCornerButton(this, on) }
+
+        b.swThumbsCorner.isChecked = UiPrefs.thumbsCornerTopLeft
+        b.swThumbsCorner.setOnCheckedChangeListener { _, on -> UiPrefs.setThumbsCornerTopLeft(this, on) }
 
         b.swTapPaging.isChecked = UiPrefs.tapPaging
         b.swTapPaging.setOnCheckedChangeListener { _, on -> UiPrefs.setTapPaging(this, on) }

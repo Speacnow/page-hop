@@ -192,11 +192,13 @@ class ReaderActivity : AppCompatActivity() {
         b.zoomFrame.onSwipeToOpen = { if (tocView == null) showTocPanel() }
         // 左边缘往右滑 = 拉出目录（未放大时才生效，放大后左滑应该是平移）
         var edgeDownX = 0f
+        var edgeDownY = 0f
         var edgeSwiped = false
         b.tocEdge.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     edgeDownX = e.rawX
+                    edgeDownY = e.rawY
                     edgeSwiped = false
                     true
                 }
@@ -210,7 +212,18 @@ class ReaderActivity : AppCompatActivity() {
                     true
                 }
 
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                // 左边缘那条 22dp 会把触摸整个吃掉，左上角的缩略图快捷角得在这里补一手
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dx = e.rawX - edgeDownX
+                    val dy = e.rawY - edgeDownY
+                    val slop = 24 * resources.displayMetrics.density
+                    if (e.actionMasked == MotionEvent.ACTION_UP && !edgeSwiped && !barsVisible &&
+                        dx * dx + dy * dy < slop * slop && inThumbsCorner(e.rawX, e.rawY)
+                    ) {
+                        showThumbMap()
+                    }
+                    true
+                }
                 else -> false
             }
         }
@@ -1205,12 +1218,19 @@ class ReaderActivity : AppCompatActivity() {
         return x >= resources.displayMetrics.widthPixels - size && y <= size
     }
 
-    /** 全屏时右下角那块"点一下开缩略图"的区域 */
+    /**
+     * 全屏时"点一下开缩略图"的快捷角：默认左上角，设置里可以换成右下角。
+     * 两种情况都按 96dp 见方算。
+     */
     private fun inThumbsCorner(x: Float, y: Float): Boolean {
         val dm = resources.displayMetrics
         val size = THUMBS_CORNER_DP * dm.density
         val h = if (b.root.height > 0) b.root.height.toFloat() else dm.heightPixels.toFloat()
-        return x >= dm.widthPixels - size && y >= h - size
+        return if (UiPrefs.thumbsCornerTopLeft) {
+            x <= size && y <= size
+        } else {
+            x >= dm.widthPixels - size && y >= h - size
+        }
     }
 
     private fun toggleBookmark(page: Int = currentPage) {

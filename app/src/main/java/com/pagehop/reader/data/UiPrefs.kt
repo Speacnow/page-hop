@@ -19,6 +19,7 @@ object UiPrefs {
     private const val K_VOLUME_OVERLAP = "volume_overlap"
     private const val K_CORNER_BTN = "corner_button"
     private const val K_TAP_PAGING = "tap_paging"
+    private const val K_THUMBS_CORNER = "thumbs_corner_top_left"
     private const val K_FLIP_HINT = "flip_hint"
     private const val K_HINT_INSET = "flip_hint_inset"
     private const val K_HINT_ALPHA = "flip_hint_alpha"
@@ -64,6 +65,13 @@ object UiPrefs {
      * 中间那一半是"开关工具栏"。
      */
     var tapPaging: Boolean = true
+        private set
+
+    /**
+     * 全屏下"点一下开缩略图"的快捷角在哪：
+     * true = 左上角（默认），false = 右下角。
+     */
+    var thumbsCornerTopLeft: Boolean = true
         private set
 
     /** 翻完一屏画一条分界线，标出上一屏到哪儿结束（默认开） */
@@ -157,6 +165,7 @@ object UiPrefs {
         volumeOverlap = p.getInt(K_VOLUME_OVERLAP, 10).coerceIn(0, 40)
         cornerButton = p.getBoolean(K_CORNER_BTN, true)
         tapPaging = p.getBoolean(K_TAP_PAGING, true)
+        thumbsCornerTopLeft = p.getBoolean(K_THUMBS_CORNER, true)
         flipHint = p.getBoolean(K_FLIP_HINT, true)
         flipHintInset = p.getInt(K_HINT_INSET, 3).coerceIn(0, 20)
         flipHintAlpha = p.getInt(K_HINT_ALPHA, 40).coerceIn(10, 100)
@@ -212,6 +221,11 @@ object UiPrefs {
     fun setTapPaging(ctx: Context, on: Boolean) {
         tapPaging = on
         edit(ctx).putBoolean(K_TAP_PAGING, on).apply()
+    }
+
+    fun setThumbsCornerTopLeft(ctx: Context, topLeft: Boolean) {
+        thumbsCornerTopLeft = topLeft
+        edit(ctx).putBoolean(K_THUMBS_CORNER, topLeft).apply()
     }
 
     fun setFlipHint(ctx: Context, on: Boolean) {

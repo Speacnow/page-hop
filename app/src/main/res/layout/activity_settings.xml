@@ -181,6 +181,24 @@
                 android:textColor="#99FFFFFF"
                 android:textSize="11sp" />
 
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swThumbsCorner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:text="缩略图快捷角在左上角（关 = 右下角）"
+                android:textColor="#FFFFFFFF"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="全屏（工具栏收起、非批注）时，点这个角直接打开缩略图地图"
+                android:textColor="#99FFFFFF"
+                android:textSize="11sp" />
+
             <!-- 翻页分界提示线 -->
             <View
                 android:layout_width="match_parent"
