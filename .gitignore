@@ -16,9 +16,9 @@ sample.pdf
 shots/
 docs/*.png
 
-# ---- 安装包：只保留最新一个，历史版本不进仓库 ----
+# ---- 安装包：一律不进仓库（下载走 GitHub Releases）----
+# 曾经把 PageHop-latest.apk 提交进根目录，结果每发一版就往历史里塞 16MB。
 *.apk
-!PageHop-latest.apk
 
 # ---- 一次性分析脚本（路径写死在本机，对别人没用）----
 tools/*.py

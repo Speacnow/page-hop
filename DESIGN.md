@@ -380,10 +380,11 @@ apk-deploy    # 任意 Gradle 安卓项目：编译 → 装最新 debug APK → 
 
 ### 发布流程
 
-安装包分两处：
+安装包**不进 Git**（`.gitignore` 里 `*.apk`）：
 
-- **仓库根目录**只留一个 `PageHop-latest.apk` 做备份（`.gitignore` 里 `*.apk` + `!PageHop-latest.apk`），历史版本不进 Git
-- **真正给用户下载的是 GitHub Release**。原因：仓库里超过 10 MB 的文件不给预览，直接链过去是 "can't show files that this big right now"，新手找不到下载按钮；Release 页面则是一个绿色大按钮
+- **给用户下载的是 GitHub Release**。原因：仓库里超过 10 MB 的文件不给预览，直接链过去是 "can't show files that this big right now"，新手找不到下载按钮；Release 页面则是一个绿色大按钮。
+
+> 早先把 `PageHop-latest.apk` 提交到仓库根目录当备份，结果每发一版就往 `.git` 里塞 16MB——十几个版本就是 300MB。现在本地留一份 `PageHop-latest.apk` 只为方便装机，它已被 `.gitignore` 排除。
 
 ```
 # 1. 改版本号 app/build.gradle.kts（versionCode / versionName）
