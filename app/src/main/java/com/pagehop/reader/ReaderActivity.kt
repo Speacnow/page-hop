@@ -100,6 +100,9 @@ class ReaderActivity : AppCompatActivity() {
         private const val BOOKMARK_CORNER_DP = 78f
         /** 全屏时"点一下开缩略图"的快捷角：48dp 见方，就是个贴边小按钮的触摸区 */
         private const val THUMBS_CORNER_DP = 48f
+
+        /** 横屏全屏时"点一下分屏预览"的左下角，同样 48dp */
+        private const val SPLIT_CORNER_DP = 48f
     }
 
     private lateinit var b: ActivityReaderBinding
@@ -218,9 +221,10 @@ class ReaderActivity : AppCompatActivity() {
                     val dy = e.rawY - edgeDownY
                     val slop = 24 * resources.displayMetrics.density
                     if (e.actionMasked == MotionEvent.ACTION_UP && !edgeSwiped && !barsVisible &&
-                        dx * dx + dy * dy < slop * slop && inThumbsCorner(e.rawX, e.rawY)
+                        dx * dx + dy * dy < slop * slop
                     ) {
-                        showThumbMap()
+                        if (inThumbsCorner(e.rawX, e.rawY)) showThumbMap()
+                        else if (inSplitCorner(e.rawX, e.rawY)) toggleSplitPreview()
                     }
                     true
                 }
@@ -380,6 +384,8 @@ class ReaderActivity : AppCompatActivity() {
                     !barsVisible && inBookmarkCorner(rx, ry) -> toggleBookmark(page)
                     // 全屏时点屏幕右下角：直接开缩略图地图（批注模式下不生效，那里是翻页按钮的地盘）
                     !barsVisible && inThumbsCorner(rx, ry) -> showThumbMap()
+                    // 横屏全屏时点左下角：把当前页上下对切，铺到左右两半预览
+                    !barsVisible && inSplitCorner(rx, ry) -> toggleSplitPreview()
                     // 非批注 + 开了触摸翻页：四条边翻页，中间一半开关工具栏
                     UiPrefs.tapPaging -> handleZoneTap(rx, ry)
                     else -> toggleBars()
@@ -574,6 +580,9 @@ class ReaderActivity : AppCompatActivity() {
     private var tocRecentFirst = false
     private var tocLoading = false
     private var tocThumbGrid: View? = null
+
+    /** 横屏的"上下分屏预览"浮层 */
+    private var splitPreview: View? = null
     private var historyDialog: android.app.Dialog? = null
 
     /** 翻页分界提示线（叠在正文上，翻完自动淡出） */
@@ -944,6 +953,8 @@ class ReaderActivity : AppCompatActivity() {
                 resources.configuration.orientation
             }) == Configuration.ORIENTATION_LANDSCAPE,
         )
+        // 分屏预览只在横屏成立，转屏就收掉
+        if (splitPreview != null) dismissSplitPreview()
         // 缩略图面板是按"屏宽 / 列数"算格子尺寸的，转屏后不重算就会一边大一边小
         thumbMapRelayout?.invoke()
         if (!::adapter.isInitialized) return
@@ -1227,6 +1238,86 @@ class ReaderActivity : AppCompatActivity() {
         } else {
             x >= dm.widthPixels - size && y >= h - size
         }
+    }
+
+    /** 横屏、全屏时，左下角那块"点一下切分屏预览"的区域 */
+    private fun inSplitCorner(x: Float, y: Float): Boolean {
+        val dm = resources.displayMetrics
+        if (dm.widthPixels <= dm.heightPixels) return false   // 只在横屏生效
+        val size = SPLIT_CORNER_DP * dm.density
+        val h = if (b.root.height > 0) b.root.height.toFloat() else dm.heightPixels.toFloat()
+        return x <= size && y >= h - size
+    }
+
+    /**
+     * 横屏"上下分屏预览"：当前页竖着对半切，上半摆左边、下半摆右边，
+     * 每半都占满半屏，等于把字放大一倍。只能看——滚动、翻页、批注全关掉，
+     * 只有再点一次左下角才退出。
+     */
+    private fun toggleSplitPreview() {
+        if (splitPreview != null) {
+            dismissSplitPreview()
+        } else {
+            showSplitPreview()
+        }
+    }
+
+    private fun showSplitPreview() {
+        if (splitPreview != null) return
+        val dm = resources.displayMetrics
+        if (dm.widthPixels <= dm.heightPixels) return
+        val halfW = dm.widthPixels / 2
+
+        val left = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }
+        val right = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }
+        val layer = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            isClickable = true
+            elevation = 24f * dm.density
+        }
+        layer.addView(left, android.widget.FrameLayout.LayoutParams(halfW, ViewGroup.LayoutParams.MATCH_PARENT))
+        layer.addView(right, android.widget.FrameLayout.LayoutParams(halfW, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            leftMargin = halfW
+        })
+        // 只认左下角这一下；其余触摸全部吃掉，保证"只能看"
+        layer.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP && inSplitCorner(e.rawX, e.rawY)) {
+                dismissSplitPreview()
+            }
+            true
+        }
+        b.root.addView(
+            layer,
+            android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        splitPreview = layer
+        Toast.makeText(this, "分屏预览：点左下角返回", Toast.LENGTH_SHORT).show()
+
+        val page = currentPage
+        lifecycleScope.launch {
+            val bmp = kotlinx.coroutines.withContext(RenderEngine.dispatcher) {
+                doc.render(page, halfW.coerceAtLeast(320))
+            } ?: return@launch
+            if (splitPreview !== layer || currentPage != page) return@launch
+            val (top, bottom) = pageHalves(bmp)
+            val filter = ColorModes.filter(state.colorMode)
+            left.setColorFilter(filter)
+            right.setColorFilter(filter)
+            left.setImageBitmap(top)
+            right.setImageBitmap(bottom)
+        }
+    }
+
+    private fun dismissSplitPreview() {
+        splitPreview?.let { b.root.removeView(it) }
+        splitPreview = null
     }
 
     private fun toggleBookmark(page: Int = currentPage) {
@@ -2549,7 +2640,11 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        // 缩略图面板开着时，返回键先关面板
+        // 分屏预览 / 缩略图面板 / 书签页开着时，返回键先关它们
+        if (splitPreview != null) {
+            dismissSplitPreview()
+            return
+        }
         if (tocView != null) {
             dismissTocPanel()
             return
