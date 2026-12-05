@@ -1009,6 +1009,10 @@ class ReaderActivity : AppCompatActivity() {
             ),
         )
         v.elevation = 16f * resources.displayMetrics.density
+        // 整页的背景跟当前配色走（和缩略图地图一样），不然米黄/夜间下这块会是一片死黑
+        val modeBg = ColorModes.background(state.colorMode)
+        v.setBackgroundColor(modeBg)
+        v.findViewById<View>(R.id.tocPanel)?.setBackgroundColor(modeBg)
         tocView = v
         // 默认先展示书签：大多数时候是想回到自己标记的那几页
         tocMode = MODE_BOOKMARKS
