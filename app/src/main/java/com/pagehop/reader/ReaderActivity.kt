@@ -1266,8 +1266,13 @@ class ReaderActivity : AppCompatActivity() {
         if (splitPreview != null) return
         val dm = resources.displayMetrics
         if (dm.widthPixels <= dm.heightPixels) return
-        val halfW = dm.widthPixels / 2
+        // 用根视图的实际宽度，而不是 displayMetrics：横屏时窗口可能比屏幕窄，
+        // 按 dm.widthPixels 分会把右边留一条空白
+        val rootW = if (b.root.width > 0) b.root.width else dm.widthPixels
+        val halfW = rootW / 2
 
+        // 整页不许裁：用 FIT_CENTER 完整显示（CENTER_CROP 会裁掉左右各 15%，
+        // 扫描件的正文贴着边，一裁就切字）。上下留白用阅读页自己的底色，不用死黑
         val left = android.widget.ImageView(this).apply {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         }
@@ -1275,7 +1280,8 @@ class ReaderActivity : AppCompatActivity() {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         }
         val layer = android.widget.FrameLayout(this).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
+            // 背景用阅读页自己的底色，不是死黑
+            setBackgroundColor(ColorModes.background(state.colorMode))
             isClickable = true
             elevation = 24f * dm.density
         }
@@ -1308,11 +1314,34 @@ class ReaderActivity : AppCompatActivity() {
             if (splitPreview !== layer || currentPage != page) return@launch
             val (top, bottom) = pageHalves(bmp)
             val filter = ColorModes.filter(state.colorMode)
+            // 纸的宽高比和半屏对不齐，FIT_CENTER 必然在上下留一点空。
+            // 不能裁（扫描件正文贴边，一裁就切字），所以把这点空填成"纸色"——
+            // 取页面四角的颜色（扫描件的角一定是纸），空白就看不出来了。
+            val paper = pagePaperColor(bmp)
+            left.setBackgroundColor(paper)
+            right.setBackgroundColor(paper)
+            layer.setBackgroundColor(paper)
             left.setColorFilter(filter)
             right.setColorFilter(filter)
             left.setImageBitmap(top)
             right.setImageBitmap(bottom)
         }
+    }
+
+    /** 取页面四角的中位色当作"纸色"：给分屏预览补上下留白用 */
+    private fun pagePaperColor(bmp: Bitmap): Int {
+        val r = IntArray(4)
+        val g = IntArray(4)
+        val b = IntArray(4)
+        val pts = arrayOf(3 to 3, bmp.width - 4 to 3, 3 to bmp.height - 4, bmp.width - 4 to bmp.height - 4)
+        pts.forEachIndexed { i, (x, y) ->
+            val c = bmp.getPixel(x.coerceIn(0, bmp.width - 1), y.coerceIn(0, bmp.height - 1))
+            r[i] = android.graphics.Color.red(c)
+            g[i] = android.graphics.Color.green(c)
+            b[i] = android.graphics.Color.blue(c)
+        }
+        r.sort(); g.sort(); b.sort()
+        return android.graphics.Color.rgb((r[1] + r[2]) / 2, (g[1] + g[2]) / 2, (b[1] + b[2]) / 2)
     }
 
     private fun dismissSplitPreview() {
