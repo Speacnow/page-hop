@@ -27,6 +27,22 @@ pwsh -NoProfile -File tools/dev.ps1 -Clean -Settle 6
 pwsh -NoProfile -File tools/dev.ps1 -Window
 ```
 
+## 其它脚本
+
+| 脚本 | 用途 |
+|---|---|
+| `dev.ps1` | 一条命令跑完构建 → 安装 → 启动 → 截图 → logcat（模拟器优先，`-Target device` 切真机） |
+| `install.ps1` / `install.cmd` | 只装包；自动点掉 vivo/iQOO 的「继续安装」「安全守护」弹窗 |
+| `deploy.ps1` / `deploy.cmd` | 任意 Gradle 安卓项目：编译 → 装 → 拉起 |
+| `log.ps1` / `shot.ps1` | 抓 logcat / 抓截图（带时间戳文件名） |
+| `wifi-adb.ps1` | 无线调试：mDNS 自动发现并连接，首次用 `-Pair ip:端口 -Code 六位码` |
+| `ui-tap.sh` | 按 resource-id 或文本点控件：`ui-tap.sh <serial> id:btnToc` / `text:夜间`（先 dump 再算中心点，适合脚本化验证） |
+| `make-icon-v5.py` | 生成启动图标：裁掉白边、圆角外填黑、按 72/108 安全区摆放，出各密度 mipmap + 预览 |
+| `state-report.py` | 读手机上的 `books/*.json`，汇总每本书的页码、书签、批注数量与体积 |
+| `analyze_crop.py` / `verify_crop.py` | 裁边算法的离线分析/验证（读样张，输出检测框与留白） |
+| `fix-bom.ps1` | 给 PowerShell 脚本补 UTF-8 BOM（没有 BOM 时中文会按 GBK 读，`继续安装` 这种字面量会匹配失败） |
+| `release-urls.ps1` | 打印发版步骤和产物地址 |
+
 ## 参数
 
 | 参数 | 默认 | 说明 |
