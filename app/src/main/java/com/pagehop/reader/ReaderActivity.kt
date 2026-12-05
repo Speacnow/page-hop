@@ -54,6 +54,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.snackbar.Snackbar
 import com.pagehop.reader.data.BookState
 import com.pagehop.reader.data.ColorModeKey
+import com.pagehop.reader.data.CropMath
 import com.pagehop.reader.data.CropRect
 import com.pagehop.reader.data.Highlight
 import com.pagehop.reader.data.InkStroke
@@ -1308,10 +1309,36 @@ class ReaderActivity : AppCompatActivity() {
 
         val page = currentPage
         lifecycleScope.launch {
-            val bmp = kotlinx.coroutines.withContext(RenderEngine.dispatcher) {
-                doc.render(page, halfW.coerceAtLeast(320))
+            // 和正文用同一套裁边：同样取 pageCrops / manualCrop + 留白，
+            // 否则预览里会连白边一起放大，看着"边空太多"
+            val perPage = state.pageCrops[page]
+            val hint: CropRect = when {
+                !state.cropEnabled -> CropRect.FULL
+                state.manualCrop != null -> state.manualCrop!!
+                perPage != null -> CropMath.expand(perPage, state.cropPad)
+                else -> CropRect.FULL
+            }
+            val rendered = kotlinx.coroutines.withContext(RenderEngine.dispatcher) {
+                RenderEngine.loadPage(
+                    doc = doc,
+                    docId = docId,
+                    page = page,
+                    screenWidth = halfW.coerceAtLeast(320),
+                    cropHint = hint,
+                    analyze = false,
+                    pad = state.cropPad,
+                )
             } ?: return@launch
             if (splitPreview !== layer || currentPage != page) return@launch
+            val full = rendered.bitmap
+            val c = rendered.crop ?: CropRect.FULL
+            // 位图是整页，裁剪框按比例取像素
+            val l = (c.l * full.width).roundToInt().coerceIn(0, full.width - 1)
+            val t = (c.t * full.height).roundToInt().coerceIn(0, full.height - 1)
+            val r = ((c.l + c.w) * full.width).roundToInt().coerceIn(l + 1, full.width)
+            val bt = ((c.t + c.h) * full.height).roundToInt().coerceIn(t + 1, full.height)
+            val bmp = if (l == 0 && t == 0 && r == full.width && bt == full.height) full
+            else android.graphics.Bitmap.createBitmap(full, l, t, r - l, bt - t)
             val (top, bottom) = pageHalves(bmp)
             val filter = ColorModes.filter(state.colorMode)
             // 纸的宽高比和半屏对不齐，FIT_CENTER 必然在上下留一点空。
