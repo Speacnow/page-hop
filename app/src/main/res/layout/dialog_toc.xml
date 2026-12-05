@@ -137,13 +137,12 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/thumbList"
+        <!-- 书签的"缩略图画法"：这里塞的是缩略图地图那套视图 -->
+        <FrameLayout
+            android:id="@+id/thumbHost"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:clipToPadding="false"
-            android:overScrollMode="never"
             android:visibility="gone" />
 
         <androidx.recyclerview.widget.RecyclerView

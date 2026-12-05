@@ -571,7 +571,7 @@ class ReaderActivity : AppCompatActivity() {
     /** 书签排序：false = 按添加的先后，true = 最近添加的在前 */
     private var tocRecentFirst = false
     private var tocLoading = false
-    private var tocThumbAdapter: ThumbAdapter? = null
+    private var tocThumbGrid: View? = null
     private var historyDialog: android.app.Dialog? = null
 
     /** 翻页分界提示线（叠在正文上，翻完自动淡出） */
@@ -1019,7 +1019,7 @@ class ReaderActivity : AppCompatActivity() {
         tocLoading = tocItems.isEmpty()
 
         val list = v.findViewById<RecyclerView>(R.id.tocList)
-        val thumbList = v.findViewById<RecyclerView>(R.id.thumbList)
+        val thumbHost = v.findViewById<android.widget.FrameLayout>(R.id.thumbHost)
         val adapter = TocAdapter(
             onPick = { page -> jumpTo(page); dismissTocPanel() },
             onDelete = { page -> confirmRemoveBookmark(page) },
@@ -1027,29 +1027,6 @@ class ReaderActivity : AppCompatActivity() {
         tocAdapter = adapter
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
-
-        // 书签的"缩略图画法"：和整本书的缩略图地图同一套格子（多列、页码角标、当前页高亮），
-        // 只是只铺书签那几页，并且没有底部那条进度滑块/列数提示
-        val span = UiPrefs.thumbSpans.coerceIn(2, 8)
-        val glm = GridLayoutManager(this, span)
-        thumbList.layoutManager = glm
-        val gridAdapter = ThumbAdapter(doc, docId, state.colorMode, currentPage) { page ->
-            jumpTo(page)
-            dismissTocPanel()
-        }
-        thumbList.adapter = gridAdapter
-        tocThumbAdapter = gridAdapter
-        // 格子尺寸按网格自己的宽度算（横竖屏都准）
-        fun applyCellSize() {
-            val gw = if (thumbList.width > 0) thumbList.width else resources.displayMetrics.widthPixels
-            val cellW = (gw / span).coerceAtLeast(48)
-            if (gridAdapter.cellWidth == cellW && gridAdapter.cellHeight > 0) return
-            gridAdapter.cellWidth = cellW
-            gridAdapter.cellHeight = (cellW * 1.36f).toInt()
-            gridAdapter.notifyDataSetChanged()
-        }
-        applyCellSize()
-        thumbList.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyCellSize() }
 
         val tabBm = v.findViewById<TextView>(R.id.tabBookmarks)
         val tabToc = v.findViewById<TextView>(R.id.tabToc)
@@ -1150,9 +1127,8 @@ class ReaderActivity : AppCompatActivity() {
     private fun renderTocRows() {
         val v = tocView ?: return
         val adapter = tocAdapter ?: return
-        val thumbAdapter = tocThumbAdapter ?: return
         val list = v.findViewById<RecyclerView>(R.id.tocList)
-        val thumbList = v.findViewById<RecyclerView>(R.id.thumbList)
+        val thumbHost = v.findViewById<android.widget.FrameLayout>(R.id.thumbHost)
         val empty = v.findViewById<TextView>(R.id.tvTocEmpty)
 
         val rows: List<TocAdapter.Row> = if (tocMode == MODE_BOOKMARKS) {
@@ -1168,8 +1144,9 @@ class ReaderActivity : AppCompatActivity() {
         val thumbs = tocMode == MODE_BOOKMARKS && tocThumb
         val pages = rows.map { it.page }.distinct()
         list.visibility = if (thumbs) View.GONE else View.VISIBLE
-        thumbList.visibility = if (thumbs && pages.isNotEmpty()) View.VISIBLE else View.GONE
-        if (thumbs && thumbAdapter.pages != pages) thumbAdapter.pages = pages
+        val showGrid = thumbs && pages.isNotEmpty()
+        thumbHost.visibility = if (showGrid) View.VISIBLE else View.GONE
+        if (showGrid) showTocThumbGrid(thumbHost, pages) else clearTocThumbGrid(thumbHost)
 
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         if (rows.isEmpty()) {
@@ -1181,12 +1158,48 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 书签页签的"缩略图画法"：直接复用缩略图地图那套视图（双指缩放换列、长按预览都在），
+     * 只是把底部滑条和关闭按钮去掉。书签页变了就重建一次。
+     */
+    private fun showTocThumbGrid(host: android.widget.FrameLayout, pages: List<Int>) {
+        val existing = tocThumbGrid
+        if (existing != null && existing.tag == pages) return
+        clearTocThumbGrid(host)
+        val view = buildThumbView(
+            pages = pages,
+            withBar = false,
+            showClose = false,
+            startPage = 0,
+            onClose = {},
+            onPick = { p -> dismissTocPanel(); jumpTo(p) },
+        )
+        view.tag = pages
+        view.setBackgroundColor(ColorModes.background(state.colorMode))
+        host.addView(
+            view,
+            android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        tocThumbGrid = view
+    }
+
+    private fun clearTocThumbGrid(host: android.widget.FrameLayout?) {
+        val grid = tocThumbGrid ?: return
+        host?.removeView(grid)
+        tocThumbGrid = null
+        thumbMapAdapter?.release()
+        thumbMapAdapter = null
+        thumbMapRelayout = null
+    }
+
     private fun dismissTocPanel() {
+        clearTocThumbGrid(tocView?.findViewById(R.id.thumbHost))
         tocView?.let { b.root.removeView(it) }
         tocView = null
         tocAdapter = null
-        tocThumbAdapter?.release()
-        tocThumbAdapter = null
     }
 
     // ---- 书签 ----
@@ -2027,13 +2040,19 @@ class ReaderActivity : AppCompatActivity() {
         thumbMapAdapter = null
     }
 
+    /** 缩略图地图：整本书，带底部滑条 */
     private fun showThumbMap() {
         if (thumbMap != null) return
-        val v = layoutInflater.inflate(R.layout.dialog_thumbs, b.root, false)
+        val v = buildThumbView(
+            pages = null,
+            withBar = true,
+            showClose = true,
+            startPage = currentPage,
+            onClose = { dismissThumbMap() },
+            onPick = { p -> dismissThumbMap(); jumpTo(p) },
+        )
         v.setBackgroundColor(ColorModes.background(state.colorMode))
         v.isClickable = true
-        // 顶/底栏有 elevation(6dp)，同层级里会压住后加进来的视图。
-        // 覆盖层要高过它们，否则面板自己的标题栏和底部滑条会被阅读器两条栏挡住。
         v.elevation = 16f * resources.displayMetrics.density
         b.root.addView(
             v,
@@ -2043,6 +2062,24 @@ class ReaderActivity : AppCompatActivity() {
             ),
         )
         thumbMap = v
+    }
+
+    /**
+     * 造一张缩略图网格（缩略图地图 / 书签页签的"缩略图画法"共用）。
+     *
+     * [pages] 为 null 就是整本书；[withBar] 控制底部那条进度滑条 + 页数 + 列数；
+     * [showClose] 控制左上角那个悬浮 ✕（书签页签自己有返回，不需要）。
+     * 双指缩放换列、长按预览这些手势两边完全一样。
+     */
+    private fun buildThumbView(
+        pages: List<Int>?,
+        withBar: Boolean,
+        showClose: Boolean,
+        startPage: Int,
+        onClose: () -> Unit,
+        onPick: (Int) -> Unit,
+    ): View {
+        val v = layoutInflater.inflate(R.layout.dialog_thumbs, b.root, false)
 
         val grid = v.findViewById<ZoomGrid>(R.id.thumbGrid)
         val tvMapPage = v.findViewById<TextView>(R.id.tvMapPage)
@@ -2055,7 +2092,8 @@ class ReaderActivity : AppCompatActivity() {
         val barFg = UiPrefs.barContent
         val barFaint = (barFg and 0x00FFFFFF) or 0xAA000000.toInt()
         val bottomBar = v.findViewById<View>(R.id.thumbBottom)
-        bottomBar.setBackgroundColor(UiPrefs.barColor)
+        bottomBar.visibility = if (withBar) View.VISIBLE else View.GONE
+        if (withBar) bottomBar.setBackgroundColor(UiPrefs.barColor)
         // 关闭按钮是"半透明黑圆 + 白叉"，白叉不跟配色走：
         // 原来按 barFg 上色，浅色配色下就成了深色叉，压在深色圆里几乎看不见
         (btnClose as? android.widget.ImageButton)?.setColorFilter(0xFFFFFFFF.toInt())
@@ -2076,10 +2114,8 @@ class ReaderActivity : AppCompatActivity() {
         grid.setItemViewCacheSize(24)
         grid.currentSpan = glm.spanCount
 
-        val thumbAdapter = ThumbAdapter(doc, docId, state.colorMode, currentPage) { p ->
-            dismissThumbMap()
-            jumpTo(p)
-        }
+        val thumbAdapter = ThumbAdapter(doc, docId, state.colorMode, currentPage) { p -> onPick(p) }
+        thumbAdapter.pages = pages
         thumbMapAdapter = thumbAdapter
         grid.adapter = thumbAdapter
 
@@ -2096,7 +2132,7 @@ class ReaderActivity : AppCompatActivity() {
             val maxH = (gridH - (8 * resources.displayMetrics.density).toInt()).coerceAtLeast(120)
             thumbAdapter.cellHeight = byAspect.coerceAtMost(maxH)
             grid.currentSpan = glm.spanCount
-            tvDensity.text = "${glm.spanCount} 列"
+            if (withBar) tvDensity.text = "${glm.spanCount} 列"
         }
         applyCellSize()
 
@@ -2190,7 +2226,7 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         // 顶栏的“N 列”也能点：点一下换一档，给不方便做双指手势的场合留个入口
-        tvDensity.setOnClickListener {
+        if (withBar) tvDensity.setOnClickListener {
             val next = if (glm.spanCount >= ThumbZoom.MAX_SPANS) ThumbZoom.MIN_SPANS
             else glm.spanCount + 1
             applySpan(next, glm.findFirstVisibleItemPosition())
@@ -2198,64 +2234,71 @@ class ReaderActivity : AppCompatActivity() {
             hideBadgeSoon()
         }
 
-        var draggingSeek = false
-        // 只有当"用户自己拖动网格"时，才让滑条跟着网格走。
-        // 点滑条跳页是程序化 scrollToPositionWithOffset：布局还没落定时
-        // findFirstVisibleItemPosition() 可能短暂给出 0，一旦回写就成了
-        // "滑条从 50%/80% 突然跳回 0%"——之前反复复现不出来的就是这个回写路径。
-        var userScrollingGrid = false
         var lastSyncedPage = currentPage
+        if (withBar) {
+            var draggingSeek = false
+            // 只有当"用户自己拖动网格"时，才让滑条跟着网格走。
+            // 点滑条跳页是程序化 scrollToPositionWithOffset：布局还没落定时
+            // findFirstVisibleItemPosition() 可能短暂给出 0，一旦回写就成了
+            // "滑条从 50%/80% 突然跳回 0%"——之前反复复现不出来的就是这个回写路径。
+            var userScrollingGrid = false
 
-        fun syncFromGrid() {
-            val p = (grid.layoutManager as? GridLayoutManager)
-                ?.findFirstVisibleItemPosition() ?: return
-            if (p < 0) return
-            tvMapPage.text = "${p + 1} / $n"
-            // 从 3 页往后一步跳到 0 页不可能是真实滚动（真滚会逐页经过），丢掉
-            if (p == 0 && lastSyncedPage > 3) return
-            if (!draggingSeek) seek.progress = p
-            lastSyncedPage = p
-        }
+            fun syncFromGrid() {
+                val p = (grid.layoutManager as? GridLayoutManager)
+                    ?.findFirstVisibleItemPosition() ?: return
+                if (p < 0) return
+                tvMapPage.text = "${p + 1} / $n"
+                // 从 3 页往后一步跳到 0 页不可能是真实滚动（真滚会逐页经过），丢掉
+                if (p == 0 && lastSyncedPage > 3) return
+                if (!draggingSeek) seek.progress = p
+                lastSyncedPage = p
+            }
 
-        tvMapPage.text = "${currentPage + 1} / $n"
-        grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
-                when (newState) {
-                    RecyclerView.SCROLL_STATE_DRAGGING -> userScrollingGrid = true
-                    RecyclerView.SCROLL_STATE_IDLE -> if (userScrollingGrid) {
-                        userScrollingGrid = false
-                        syncFromGrid()
+            tvMapPage.text = "${currentPage + 1} / $n"
+            grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                    when (newState) {
+                        RecyclerView.SCROLL_STATE_DRAGGING -> userScrollingGrid = true
+                        RecyclerView.SCROLL_STATE_IDLE -> if (userScrollingGrid) {
+                            userScrollingGrid = false
+                            syncFromGrid()
+                        }
                     }
                 }
-            }
 
-            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                if (userScrollingGrid) syncFromGrid()
-            }
-        })
+                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                    if (userScrollingGrid) syncFromGrid()
+                }
+            })
 
-        seek.max = (n - 1).coerceAtLeast(0)
-        seek.progress = currentPage
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                tvMapPage.text = "${p + 1} / $n"
-                lastSyncedPage = p
-                glm.scrollToPositionWithOffset(p, 0)
-            }
+            seek.max = (n - 1).coerceAtLeast(0)
+            seek.progress = currentPage
+            seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    tvMapPage.text = "${p + 1} / $n"
+                    lastSyncedPage = p
+                    glm.scrollToPositionWithOffset(p, 0)
+                }
 
-            override fun onStartTrackingTouch(sb: SeekBar?) {
-                draggingSeek = true
-            }
+                override fun onStartTrackingTouch(sb: SeekBar?) {
+                    draggingSeek = true
+                }
 
-            // 松手不再跳页、也不关闭面板：这条滑杆只负责"在图上滚到第 N 页"，
-            // 真正的跳转由点缩略图完成。之前松手就跳，看起来像"拖动事件穿透到了缩略图"。
-            override fun onStopTrackingTouch(sb: SeekBar?) {
-                draggingSeek = false
-            }
-        })
+                // 松手不再跳页、也不关闭面板：这条滑杆只负责"在图上滚到第 N 页"，
+                // 真正的跳转由点缩略图完成。之前松手就跳，看起来像"拖动事件穿透到了缩略图"。
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    draggingSeek = false
+                }
+            })
+        }
 
-        btnClose.setOnClickListener { dismissThumbMap() }
+        if (showClose) {
+            btnClose.visibility = View.VISIBLE
+            btnClose.setOnClickListener { onClose() }
+        } else {
+            btnClose.visibility = View.GONE
+        }
 
         // ---------------- 长按预览 ----------------
         val previewLayer = v.findViewById<View>(R.id.previewLayer)
@@ -2300,8 +2343,9 @@ class ReaderActivity : AppCompatActivity() {
             previewBottom.visibility = if (split) View.VISIBLE else View.GONE
             previewDivider.visibility = if (split) View.VISIBLE else View.GONE
             // 底栏画在预览层上面：给它让出位置，别把整页的下沿（横屏时是右半边）压掉
-            val barH = bottomBar.height.takeIf { it > 0 }
-                ?: (46 * dm.density).toInt()
+            val barH = if (!withBar) 0 else {
+                bottomBar.height.takeIf { it > 0 } ?: (46 * dm.density).toInt()
+            }
             previewLayer.setPadding(0, 0, 0, barH)
             previewJob?.cancel()
             // 指到哪页就渲染哪页的大图（按屏宽 90% 渲染，比格子里的缩略图清楚得多）
@@ -2317,7 +2361,7 @@ class ReaderActivity : AppCompatActivity() {
                     } else {
                         previewImage.setImageBitmap(bmp)
                     }
-                    tvMapPage.text = "${page + 1} / $n"
+                    if (withBar) tvMapPage.text = "${page + 1} / $n"
                 }
             }
         }
@@ -2341,8 +2385,10 @@ class ReaderActivity : AppCompatActivity() {
                 // 松手后只把最后一页标红，**不动**地图的位置
                 // （之前会把它滚到屏幕中间，看起来像"地图自己动了一下"）
                 thumbAdapter.focusPage = last
-                tvMapPage.text = "${last + 1} / $n"
-                seek.progress = last
+                if (withBar) {
+                    tvMapPage.text = "${last + 1} / $n"
+                    seek.progress = last
+                }
                 lastSyncedPage = last
             }
         }
@@ -2411,7 +2457,7 @@ class ReaderActivity : AppCompatActivity() {
 
         // 关键：在第一次 layout 之前就把位置定在"当前页"，
         // 否则会先铺出第 1 页附近的缩略图、再滚过去，看起来就是"快速闪一下并扫过全书"。
-        glm.scrollToPositionWithOffset(currentPage, 0)
+        glm.scrollToPositionWithOffset(startPage, 0)
 
         // 把当前页滚到视口正中。要在 RecyclerView 真正量出高度之后做：
         // 高度还是 0 时设的位置会被丢掉（这次改了底栏高度后就是这么丢的）。
@@ -2424,10 +2470,11 @@ class ReaderActivity : AppCompatActivity() {
                     return
                 }
                 val offset = ((contentH - thumbAdapter.cellHeight) / 2).coerceAtLeast(0)
-                glm.scrollToPositionWithOffset(currentPage, offset)
+                glm.scrollToPositionWithOffset(startPage, offset)
             }
         }
         grid.post(centerTask)
+        return v
     }
 
     override fun onBackPressed() {
