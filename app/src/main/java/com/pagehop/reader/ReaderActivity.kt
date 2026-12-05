@@ -1852,8 +1852,8 @@ class ReaderActivity : AppCompatActivity() {
     private fun showPenWidthPicker() {
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
-        val steps = floatArrayOf(1.0f, 1.6f, 2.6f, 4.0f)
-        val names = arrayOf("细", "中", "粗", "特粗")
+        val steps = floatArrayOf(0.5f, 1.0f, 1.6f, 2.6f, 4.0f)
+        val names = arrayOf("极细", "细", "中", "粗", "特粗")
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1888,7 +1888,7 @@ class ReaderActivity : AppCompatActivity() {
             }
             line.background = gd
             row.addView(label)
-            row.addView(line, LinearLayout.LayoutParams(0, (w * dp).toInt().coerceAtLeast(px(1))).apply { weight = 1f })
+            row.addView(line, LinearLayout.LayoutParams(0, (w * dp).toInt().coerceAtLeast(px(2))).apply { weight = 1f })
             row.setOnClickListener {
                 UiPrefs.setPenWidth(this, w)
                 applyPenWidth()

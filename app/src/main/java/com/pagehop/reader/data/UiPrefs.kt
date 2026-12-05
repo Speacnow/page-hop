@@ -171,7 +171,7 @@ object UiPrefs {
         cornerButton = p.getBoolean(K_CORNER_BTN, true)
         tapPaging = p.getBoolean(K_TAP_PAGING, true)
         thumbsCornerTopLeft = p.getBoolean(K_THUMBS_CORNER, true)
-        penWidthDp = p.getFloat(K_PEN_WIDTH, 1.6f).coerceIn(0.8f, 6f)
+        penWidthDp = p.getFloat(K_PEN_WIDTH, 1.6f).coerceIn(0.4f, 6f)
         flipHint = p.getBoolean(K_FLIP_HINT, true)
         flipHintInset = p.getInt(K_HINT_INSET, 3).coerceIn(0, 20)
         flipHintAlpha = p.getInt(K_HINT_ALPHA, 40).coerceIn(10, 100)
@@ -230,7 +230,7 @@ object UiPrefs {
     }
 
     fun setPenWidth(ctx: Context, dp: Float) {
-        penWidthDp = dp.coerceIn(0.8f, 6f)
+        penWidthDp = dp.coerceIn(0.4f, 6f)
         edit(ctx).putFloat(K_PEN_WIDTH, penWidthDp).apply()
     }
 
