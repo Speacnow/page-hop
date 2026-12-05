@@ -190,6 +190,9 @@ class PageView @JvmOverloads constructor(
     /** 当前这一笔的屏幕粗细（视图坐标），落笔时按缩放倍率算好，预览和成品一致 */
     private var penStrokePx = 0f
 
+    /** 笔迹基准粗细（dp），由设置里的"笔迹粗细"决定 */
+    var penWidthDp: Float = 1.6f
+
     /**
      * 放大后落笔要变细：笔宽存的是"页面宽度的比例"，
      * 若按 2x 屏幕像素换算，缩回 1x 后笔迹会比别处粗一倍。
@@ -204,8 +207,10 @@ class PageView @JvmOverloads constructor(
     }
 
     private fun penWidthForCurrentZoom(): Float {
-        val base = max(dp(1.6f), 0.0038f * width.toFloat() / src.w.coerceAtLeast(0.05f))
-        return max(dp(0.9f), base / hostZoom())
+        // 0.0038 是 1.6dp 时对应的"页面宽度比例"，按比例缩放才能让粗细设置真正生效
+        val ratio = penWidthDp / 421f
+        val base = max(dp(penWidthDp), ratio * width.toFloat() / src.w.coerceAtLeast(0.05f))
+        return max(dp(penWidthDp * 0.6f), base / hostZoom())
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

@@ -20,6 +20,7 @@ object UiPrefs {
     private const val K_CORNER_BTN = "corner_button"
     private const val K_TAP_PAGING = "tap_paging"
     private const val K_THUMBS_CORNER = "thumbs_corner_top_left"
+    private const val K_PEN_WIDTH = "pen_width_dp"
     private const val K_FLIP_HINT = "flip_hint"
     private const val K_HINT_INSET = "flip_hint_inset"
     private const val K_HINT_ALPHA = "flip_hint_alpha"
@@ -65,6 +66,10 @@ object UiPrefs {
      * 中间那一半是"开关工具栏"。
      */
     var tapPaging: Boolean = true
+        private set
+
+    /** 手写笔迹的基准粗细（dp），1.6 是原来的默认值 */
+    var penWidthDp: Float = 1.6f
         private set
 
     /**
@@ -166,6 +171,7 @@ object UiPrefs {
         cornerButton = p.getBoolean(K_CORNER_BTN, true)
         tapPaging = p.getBoolean(K_TAP_PAGING, true)
         thumbsCornerTopLeft = p.getBoolean(K_THUMBS_CORNER, true)
+        penWidthDp = p.getFloat(K_PEN_WIDTH, 1.6f).coerceIn(0.8f, 6f)
         flipHint = p.getBoolean(K_FLIP_HINT, true)
         flipHintInset = p.getInt(K_HINT_INSET, 3).coerceIn(0, 20)
         flipHintAlpha = p.getInt(K_HINT_ALPHA, 40).coerceIn(10, 100)
@@ -221,6 +227,11 @@ object UiPrefs {
     fun setTapPaging(ctx: Context, on: Boolean) {
         tapPaging = on
         edit(ctx).putBoolean(K_TAP_PAGING, on).apply()
+    }
+
+    fun setPenWidth(ctx: Context, dp: Float) {
+        penWidthDp = dp.coerceIn(0.8f, 6f)
+        edit(ctx).putFloat(K_PEN_WIDTH, penWidthDp).apply()
     }
 
     fun setThumbsCornerTopLeft(ctx: Context, topLeft: Boolean) {

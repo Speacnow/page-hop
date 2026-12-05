@@ -43,6 +43,9 @@ class PageAdapter(
 
     var annotationColor: Int = 0xFF2196F3.toInt()
 
+    /** 笔迹粗细（dp），来自设置 */
+    var annotationWidthDp: Float = 1.6f
+
     /**
      * 渲染倍率：放大时按更高分辨率重画，避免放大后糊成一片。
      * 1.0 = 按屏宽渲染。
@@ -95,6 +98,7 @@ class PageAdapter(
         }
         pv.penMode = penMode
         pv.penColor = annotationColor
+        pv.penWidthDp = annotationWidthDp
 
         val perPage = state.pageCrops[position]
         val analyze = state.cropEnabled && state.manualCrop == null && perPage == null

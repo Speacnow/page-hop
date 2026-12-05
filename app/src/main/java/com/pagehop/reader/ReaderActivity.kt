@@ -130,6 +130,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private val hlColors = intArrayOf(
         0xFFFFC400.toInt(), 0xFF4CAF50.toInt(), 0xFF2196F3.toInt(), 0xFFE91E63.toInt(),
+        0xFF000000.toInt(),
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -404,6 +405,7 @@ class ReaderActivity : AppCompatActivity() {
                 schedulePersist()
             },
         )
+        adapter.annotationWidthDp = UiPrefs.penWidthDp
         b.pageList.adapter = adapter
 
         b.pageList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -1599,11 +1601,13 @@ class ReaderActivity : AppCompatActivity() {
     private fun showAnnotationMenu() {
         val popup = PopupMenu(this, b.btnHighlight)
         popup.menu.add(0, 3, 0, getString(R.string.pen_color))
-        popup.menu.add(0, 4, 1, getString(R.string.hl_list))
-        popup.menu.add(0, 5, 2, "清除本页批注")
+        popup.menu.add(0, 6, 1, "笔迹粗细")
+        popup.menu.add(0, 4, 2, getString(R.string.hl_list))
+        popup.menu.add(0, 5, 3, "清除本页批注")
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 3 -> showColorPicker()
+                6 -> showPenWidthPicker()
                 4 -> showNoteList()
                 5 -> clearPageAnnotations()
             }
@@ -1842,6 +1846,73 @@ class ReaderActivity : AppCompatActivity() {
             .setView(row)
             .create()
         dlg.show()
+    }
+
+    /** 笔迹粗细：四档，带一条实际粗细的示例线 */
+    private fun showPenWidthPicker() {
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+        val steps = floatArrayOf(1.0f, 1.6f, 2.6f, 4.0f)
+        val names = arrayOf("细", "中", "粗", "特粗")
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(14), px(18), px(6))
+        }
+        val rows = ArrayList<View>()
+        fun paint() {
+            rows.forEachIndexed { i, v ->
+                val on = kotlin.math.abs(UiPrefs.penWidthDp - steps[i]) < 0.01f
+                v.setBackgroundColor(if (on) 0x33FFFFFF else 0x00000000)
+            }
+        }
+        steps.forEachIndexed { i, w ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(px(12), px(10), px(12), px(10))
+                isClickable = true
+            }
+            val label = TextView(this).apply {
+                text = names[i]
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 15f
+                width = px(64)
+            }
+            // 实例线：长度一样、粗细不同，直接看效果
+            val line = View(this)
+            val gd = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = w * dp / 2f
+                setColor(adapter.annotationColor)
+            }
+            line.background = gd
+            row.addView(label)
+            row.addView(line, LinearLayout.LayoutParams(0, (w * dp).toInt().coerceAtLeast(px(1))).apply { weight = 1f })
+            row.setOnClickListener {
+                UiPrefs.setPenWidth(this, w)
+                applyPenWidth()
+                paint()
+            }
+            col.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            rows.add(row)
+        }
+        paint()
+        AlertDialog.Builder(this)
+            .setTitle("笔迹粗细")
+            .setView(col)
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun applyPenWidth() {
+        adapter.annotationWidthDp = UiPrefs.penWidthDp
+        for (i in 0 until b.pageList.childCount) {
+            val child = b.pageList.getChildAt(i)
+            if (child is PageView) child.penWidthDp = UiPrefs.penWidthDp
+        }
     }
 
     private fun applyPenColor() {
