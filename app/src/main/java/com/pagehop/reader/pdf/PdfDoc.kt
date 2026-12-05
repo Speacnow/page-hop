@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import io.legere.pdfiumandroid.PdfDocument
 import io.legere.pdfiumandroid.PdfPage
 import io.legere.pdfiumandroid.PdfiumCore
+import kotlin.math.abs
 
 /**
  * pdfium 的一层薄包装：打开文档、按目标宽度渲染成 Bitmap。
@@ -32,25 +33,28 @@ class PdfDoc private constructor(
     }
 
     private fun aspectOf(page: PdfPage): Float {
+        // getPageSize() 返回的是"显示尺寸"：pdfium 已经把 /Rotate 算进去了。
+        // getPageBoundingBox() 返回的是未旋转的 MediaBox/CropBox，而且 PDF 的 y 轴向上，
+        // 转成 RectF 后 height() 常常是负数（top > bottom）。
+        // 旧代码拿 bbox 算、又按 /Rotate 手动调换，等于把旋转转了两次：
+        // /Rotate 90/270 的页面比例被翻成倒数，页高只剩一半，正文横向拉扁。
         var w = 0f
         var h = 0f
-        try {
-            val box = page.getPageBoundingBox()
-            w = box.width()
-            h = box.height()
-        } catch (e: Exception) {
-            // ignore
+        runCatching { page.getPageSize(72) }.getOrNull()?.let {
+            w = it.width.toFloat()
+            h = it.height.toFloat()
         }
         if (w <= 1f || h <= 1f) {
-            val s = page.getPageSize(72)
-            w = s.width.toFloat()
-            h = s.height.toFloat()
+            // 兜底：拿原始 box 的边长，自己按 /Rotate 调换
+            val box = runCatching { page.getPageBoundingBox() }.getOrNull()
+            w = abs(box?.width() ?: 0f)
+            h = abs(box?.height() ?: 0f)
+            val rot = runCatching { page.getPageRotation() }.getOrDefault(0)
+            if (rot % 2 == 1) {
+                val t = w; w = h; h = t
+            }
         }
-        val rot = try { page.getPageRotation() } catch (e: Exception) { 0 }
-        if (rot == 1 || rot == 3) {
-            val t = w; w = h; h = t
-        }
-        if (w <= 1f) return 1.4142f
+        if (w <= 1f || h <= 1f) return 1.4142f
         return (h / w).coerceIn(0.2f, 6f)
     }
 
