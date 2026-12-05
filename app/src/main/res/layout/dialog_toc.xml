@@ -1,23 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 目录 / 书签：从左侧滑出，占屏幕一半多一点 -->
+<!-- 书签 / 目录：整页展示（不再是从左侧滑出的半屏面板） -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tocRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#66000000">
+    android:background="@color/reader_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_gravity="start"
-        android:layout_marginEnd="100dp"
         android:background="@color/reader_bg"
         android:clickable="true"
         android:elevation="16dp"
         android:focusable="true"
         android:orientation="vertical">
 
-        <!-- 第一行：三个页签（书签 / 目录 / 缩略图）+ 关闭 -->
+        <!-- 第一行：两个页签（书签 / 目录）+ 关闭 -->
         <LinearLayout
             android:id="@+id/tocHeader"
             android:layout_width="match_parent"
@@ -47,17 +45,6 @@
                 android:paddingTop="6dp"
                 android:paddingBottom="6dp"
                 android:text="@string/toc_all"
-                android:textColor="#99FFFFFF"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/tabThumbs"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="@string/thumbs"
                 android:textColor="#99FFFFFF"
                 android:textSize="13sp" />
 

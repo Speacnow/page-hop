@@ -95,7 +95,6 @@ class ReaderActivity : AppCompatActivity() {
         // 目录面板的三个页签，顺序就是界面上从左到右的顺序
         const val MODE_BOOKMARKS = 0
         const val MODE_TOC = 1
-        const val MODE_THUMBS = 2
 
         /** 全屏时右上角"加/删书签"热区的边长；用 dp 是为了不同机型手感和一致 */
         private const val BOOKMARK_CORNER_DP = 78f
@@ -572,7 +571,7 @@ class ReaderActivity : AppCompatActivity() {
     /** 书签排序：false = 按添加的先后，true = 最近添加的在前 */
     private var tocRecentFirst = false
     private var tocLoading = false
-    private var pageRows: PageRowAdapter? = null
+    private var tocThumbAdapter: ThumbAdapter? = null
     private var historyDialog: android.app.Dialog? = null
 
     /** 翻页分界提示线（叠在正文上，翻完自动淡出） */
@@ -1025,31 +1024,31 @@ class ReaderActivity : AppCompatActivity() {
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
 
-        // 缩略图列表：书签页签里只画书签那几页，缩略图页签里画整本书
-        val grid = GridLayoutManager(this, 1)
-        thumbList.layoutManager = grid
-        val rows = PageRowAdapter(doc, docId) { page ->
+        // 书签的"缩略图画法"：和整本书的缩略图地图同一套格子（多列、页码角标、当前页高亮），
+        // 只是只铺书签那几页，并且没有底部那条进度滑块/列数提示
+        val span = UiPrefs.thumbSpans.coerceIn(2, 8)
+        val glm = GridLayoutManager(this, span)
+        thumbList.layoutManager = glm
+        val gridAdapter = ThumbAdapter(doc, docId, state.colorMode, currentPage) { page ->
             jumpTo(page)
             dismissTocPanel()
         }
-        rows.currentPage = currentPage
-        thumbList.adapter = rows
-        pageRows = rows
-        // 适配器初始就是"整本书"，这里滚一次就是准的（0.8.1 的做法）
-        grid.scrollToPositionWithOffset(currentPage, 0)
-        // 面板可能已经布局完，listener 不会再触发一次，所以先直接取一次
-        if (thumbList.width > 0) rows.rowWidth = thumbList.width
-        thumbList.addOnLayoutChangeListener { _, _, _, r, _, _, _, or, _ ->
-            val w = r - or
-            if (w > 0 && rows.rowWidth != w) {
-                rows.rowWidth = w
-                rows.notifyDataSetChanged()
-            }
+        thumbList.adapter = gridAdapter
+        tocThumbAdapter = gridAdapter
+        // 格子尺寸按网格自己的宽度算（横竖屏都准）
+        fun applyCellSize() {
+            val gw = if (thumbList.width > 0) thumbList.width else resources.displayMetrics.widthPixels
+            val cellW = (gw / span).coerceAtLeast(48)
+            if (gridAdapter.cellWidth == cellW && gridAdapter.cellHeight > 0) return
+            gridAdapter.cellWidth = cellW
+            gridAdapter.cellHeight = (cellW * 1.36f).toInt()
+            gridAdapter.notifyDataSetChanged()
         }
+        applyCellSize()
+        thumbList.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyCellSize() }
 
         val tabBm = v.findViewById<TextView>(R.id.tabBookmarks)
         val tabToc = v.findViewById<TextView>(R.id.tabToc)
-        val tabTh = v.findViewById<TextView>(R.id.tabThumbs)
         val optBar = v.findViewById<View>(R.id.tocOptions)
         val chipPage = v.findViewById<TextView>(R.id.chipPage)
         val chipThumb = v.findViewById<TextView>(R.id.chipThumb)
@@ -1067,7 +1066,6 @@ class ReaderActivity : AppCompatActivity() {
             }
             tab(tabBm, tocMode == MODE_BOOKMARKS)
             tab(tabToc, tocMode == MODE_TOC)
-            tab(tabTh, tocMode == MODE_THUMBS)
             // 选项条只属于书签：目录是文档自己的顺序，缩略图页签本来就是图
             optBar.visibility = if (tocMode == MODE_BOOKMARKS) View.VISIBLE else View.GONE
             styleChip(chipPage, !tocThumb, fg)
@@ -1084,14 +1082,12 @@ class ReaderActivity : AppCompatActivity() {
         }
         tabBm.setOnClickListener { switchTo(MODE_BOOKMARKS) }
         tabToc.setOnClickListener { switchTo(MODE_TOC) }
-        tabTh.setOnClickListener { switchTo(MODE_THUMBS) }
         chipPage.setOnClickListener { if (tocThumb) { tocThumb = false; syncChips(); renderTocRows() } }
         chipThumb.setOnClickListener { if (!tocThumb) { tocThumb = true; syncChips(); renderTocRows() } }
         chipAdd.setOnClickListener { if (tocRecentFirst) { tocRecentFirst = false; syncChips(); renderTocRows() } }
         chipRecent.setOnClickListener { if (!tocRecentFirst) { tocRecentFirst = true; syncChips(); renderTocRows() } }
 
         v.findViewById<View>(R.id.btnTocClose).setOnClickListener { dismissTocPanel() }
-        v.findViewById<View>(R.id.tocRoot).setOnClickListener { dismissTocPanel() }
 
         // 面板顶栏 / 选项条跟随配色
         runCatching {
@@ -1101,7 +1097,6 @@ class ReaderActivity : AppCompatActivity() {
             (inner.getChildAt(1) as ViewGroup).setBackgroundColor(dim(UiPrefs.barColor))
             tabBm.setTextColor(fg)
             tabToc.setTextColor(fg)
-            tabTh.setTextColor(fg)
             (header.getChildAt(header.childCount - 1) as? android.widget.ImageButton)
                 ?.setColorFilter(fg)
         }
@@ -1151,27 +1146,10 @@ class ReaderActivity : AppCompatActivity() {
     private fun renderTocRows() {
         val v = tocView ?: return
         val adapter = tocAdapter ?: return
-        val thumbAdapter = pageRows ?: return
+        val thumbAdapter = tocThumbAdapter ?: return
         val list = v.findViewById<RecyclerView>(R.id.tocList)
         val thumbList = v.findViewById<RecyclerView>(R.id.thumbList)
         val empty = v.findViewById<TextView>(R.id.tvTocEmpty)
-
-        // 缩略图页签：整本书单列往下翻
-        if (tocMode == MODE_THUMBS) {
-            list.visibility = View.GONE
-            thumbList.visibility = View.VISIBLE
-            empty.visibility = View.GONE
-            // 通常进来时适配器就已经是整本书了，不用换数据、也不动滚动位置；
-            // 只有从"书签的缩略图画法"切过来才需要换回来，换了才补一次滚动
-            val changed = thumbAdapter.showAll()
-            if (changed) {
-                thumbList.postDelayed({
-                    (thumbList.layoutManager as? GridLayoutManager)
-                        ?.scrollToPositionWithOffset(currentPage, 0)
-                }, 300L)
-            }
-            return
-        }
 
         val rows: List<TocAdapter.Row> = if (tocMode == MODE_BOOKMARKS) {
             // 书签按"添加的先后"存，所以按添加直接用，按最近就倒过来
@@ -1187,8 +1165,7 @@ class ReaderActivity : AppCompatActivity() {
         val pages = rows.map { it.page }.distinct()
         list.visibility = if (thumbs) View.GONE else View.VISIBLE
         thumbList.visibility = if (thumbs && pages.isNotEmpty()) View.VISIBLE else View.GONE
-        // 只在真的要画缩略图时才换数据，否则缩略图页签的"整本书"状态会被书签覆盖
-        if (thumbs) thumbAdapter.showPages(pages)
+        if (thumbs && thumbAdapter.pages != pages) thumbAdapter.pages = pages
 
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         if (rows.isEmpty()) {
@@ -1204,8 +1181,8 @@ class ReaderActivity : AppCompatActivity() {
         tocView?.let { b.root.removeView(it) }
         tocView = null
         tocAdapter = null
-        pageRows?.release()
-        pageRows = null
+        tocThumbAdapter?.release()
+        tocThumbAdapter = null
     }
 
     // ---- 书签 ----

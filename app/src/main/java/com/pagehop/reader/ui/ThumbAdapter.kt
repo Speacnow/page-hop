@@ -36,6 +36,20 @@ class ThumbAdapter(
     var cellWidth: Int = 200
     var cellHeight: Int = 272
 
+    /**
+     * 只展示这些页（0 基）；null = 整本书。
+     * 书签页签里的"缩略图画法"用它，把书签那几页铺成一张小地图。
+     */
+    var pages: List<Int>? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyDataSetChanged()
+        }
+
+    /** 位置 -> 真实页码 */
+    private fun pageAt(position: Int): Int = pages?.getOrNull(position) ?: position
+
     /** 长按预览时把右下角的页码角标藏起来，免得挡住内容 */
     var hideNumbers: Boolean = false
     var focusPage: Int = -1
@@ -66,9 +80,10 @@ class ThumbAdapter(
         return VH(v)
     }
 
-    override fun getItemCount(): Int = doc.pageCount
+    override fun getItemCount(): Int = pages?.size ?: doc.pageCount
 
     override fun onBindViewHolder(holder: VH, position: Int) {
+        val page = pageAt(position)
         val lp = holder.root.layoutParams
         if (lp.height != cellHeight) {
             lp.height = cellHeight
@@ -88,7 +103,7 @@ class ThumbAdapter(
         holder.root.setBackgroundColor(ColorModes.background(colorMode))
 
         // 高亮：长按预览松手后就只标那一页，否则标"当前阅读页"
-        val isCurrent = if (focusPage >= 0) position == focusPage else position == currentPage
+        val isCurrent = if (focusPage >= 0) page == focusPage else page == currentPage
         holder.current.visibility = if (isCurrent) View.VISIBLE else View.GONE
         holder.currentTint.visibility = if (isCurrent) View.VISIBLE else View.GONE
         holder.num.visibility = if (hideNumbers) View.GONE else View.VISIBLE
@@ -98,9 +113,9 @@ class ThumbAdapter(
             holder.boundPosition = position
             holder.renderedWidth = 0
             holder.img.setImageBitmap(null)
-            holder.num.text = (position + 1).toString()
+            holder.num.text = (page + 1).toString()
         }
-        holder.root.setOnClickListener { onPick(position) }
+        holder.root.setOnClickListener { onPick(page) }
 
         val w = (cellWidth / 32 * 32).coerceIn(128, 512)
         if (holder.renderedWidth == w && holder.img.drawable != null) return
@@ -108,7 +123,7 @@ class ThumbAdapter(
         holder.job?.cancel()
         holder.renderedWidth = w
         holder.job = scope.launch {
-            val bmp = RenderEngine.thumb(doc, docId, position, w)
+            val bmp = RenderEngine.thumb(doc, docId, page, w)
             if (bmp != null && holder.bindingAdapterPosition == position) {
                 holder.img.setImageBitmap(bmp)
             }
