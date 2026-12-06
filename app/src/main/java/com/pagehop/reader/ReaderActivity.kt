@@ -144,11 +144,9 @@ class ReaderActivity : AppCompatActivity() {
         applyRotation()
         b = ActivityReaderBinding.inflate(layoutInflater)
         setContentView(b.root)
-        // 主动要一次高刷：这台机器的屏幕有 120/144Hz 档，但系统默认把普通应用按在 60Hz。
-        // 同样的内容、同样的帧时间，60Hz 和 120Hz 滑起来的手感差一倍——"一卡一卡"很可能是这个。
-        runCatching {
-            window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
-        }
+        // 只有滑动时用 120Hz，停手 1.2 秒后回到 60Hz（省电）。
+        // 系统默认就把普通应用压在 60Hz，所以两档都得显式说，否则切回去没效果。
+        setRefreshRate(60f)
         enableImmersiveMode()
         applyBarLayout(
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
@@ -431,9 +429,15 @@ class ReaderActivity : AppCompatActivity() {
                     main.postDelayed(upgradePagesAfterScroll, 320)
                     main.removeCallbacks(prefetchNextPage)
                     main.postDelayed(prefetchNextPage, 900)
+                    // 停下来一会儿再降回 60Hz：静态页面没必要一直跑高刷
+                    main.removeCallbacks(backTo60)
+                    main.postDelayed(backTo60, idleBefore60)
                 } else {
                     main.removeCallbacks(upgradePagesAfterScroll)
                     main.removeCallbacks(prefetchNextPage)
+                    // 手指一按就切到 120Hz：模式切换的抖动发生在"还没真正滑起来"的时候
+                    main.removeCallbacks(backTo60)
+                    setRefreshRate(120f)
                     // 一开始滑就丢掉预渲染任务：渲染线程只有一条，先保证当前屏
                     adapter.cancelPrefetch()
                     // 拖动/惯性滑动中只渲染低分辨率占位图，滑动本身就不会被大位图卡住
@@ -548,6 +552,34 @@ class ReaderActivity : AppCompatActivity() {
             b.pageList.getChildAt(i).invalidate()
         }
     }
+
+    /**
+     * 滑动时把屏幕拉到 120Hz，停手 [idleBefore60] 后回 60Hz。
+     *
+     * 只能用"指定显示模式"这一招：`preferredRefreshRate` / `setRequestedFrameRate`
+     * 在这台机器上都不会让运行中的窗口改变模式；而直接指定 modeId 是有效的。
+     */
+    private fun setRefreshRate(rate: Float) {
+        if (currentRefreshRate == rate) return
+        currentRefreshRate = rate
+        runCatching {
+            val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
+            val modes = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.supportedModes
+            val mode = modes?.minByOrNull { kotlin.math.abs(it.refreshRate - rate) }
+            if (mode != null) {
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = mode.modeId
+                    preferredRefreshRate = rate
+                }
+            }
+        }
+    }
+
+    private var currentRefreshRate = 0f
+
+    private val backTo60 = Runnable { setRefreshRate(60f) }
+
+    private val idleBefore60 = 1200L
 
     /**
      * 滑动停下后才把"正在看的那一页"换成清晰图。
@@ -834,6 +866,9 @@ class ReaderActivity : AppCompatActivity() {
      */
     override fun onPause() {
         if (::state.isInitialized) persistNow()
+        // 离开阅读页就回 60Hz，别让别的界面一直跑高刷
+        main.removeCallbacks(backTo60)
+        setRefreshRate(60f)
         super.onPause()
     }
 

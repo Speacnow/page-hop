@@ -346,11 +346,15 @@ pdfium 的两个尺寸接口语义不一样：
 
 排查"滑起来一卡一卡"时量到：`dumpsys display` 里这台机器（1260×2800，支持 60/90/120/144）在 PageHop 前台时是 **mode 4 = 60Hz**。应用不主动声明帧率偏好，系统就按最省电的档跑；而 120Hz 和 60Hz 的手感差一倍——**同样的内容、同样的帧时间，看着就是"顺"和"顿"的区别**（对比 ReadEra 差距明显，就是这个）。
 
-`ReaderActivity.onCreate` 里加一句：
+两个阶段：
 
-```kotlin
-window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
-```
+- **v0.11.41**：常驻 120Hz（`preferredRefreshRate = 120f`），手感立刻对齐 ReadEra，代价是一直高刷。
+- **v0.11.43**：改成"滑 120 / 停 60"。**只有直接指定 `preferredDisplayModeId` 才能运行中切回 60**：
+  `preferredRefreshRate` 和 `View.setRequestedFrameRate()` 在这台机器上都不会让已显示的窗口换模式
+  （前者只能"往上要"，后者干脆不生效）。滑动时选 120Hz 的 modeId，停手 1.2s 后选 60Hz 的 modeId。
+
+实测切换（120 帧采样）：滑动第一帧 vsync 间隔就从 16.6ms 变成 8.3ms，整段只有 1 帧 25ms
+（模式切换的代价，发生在手指刚按下、列表还没真正动起来时）。
 
 再量 `framestats`：vsync 间隔 8.30ms（确认 120Hz），单帧耗时 4.94ms（p90 5.67ms），120 帧里只有 3 帧超过 8.3ms 预算——说明不是"扛不住 120"，是**根本没要过**。
 
