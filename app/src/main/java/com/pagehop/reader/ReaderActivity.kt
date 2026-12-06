@@ -1281,9 +1281,9 @@ class ReaderActivity : AppCompatActivity() {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         }
         val layer = android.widget.FrameLayout(this).apply {
-            // 背景跟阅读页一致：页面之外的空白直接用主题背景色，
-            // 不然 FIT_CENTER 留下的上下空条会是一片"没上色"的白
-            setBackgroundColor(ColorModes.background(state.colorMode))
+            // 背景用界面配色（顶栏/底栏那个颜色）：FIT_CENTER 留下的上下空条
+            // 只有跟工具栏同色，看起来才是"分屏铺满整屏"，而不是一块没上色的底
+            setBackgroundColor(UiPrefs.barColor)
             isClickable = true
             elevation = 24f * dm.density
         }
@@ -1342,9 +1342,9 @@ class ReaderActivity : AppCompatActivity() {
             val (top, bottom) = pageHalves(bmp)
             val filter = ColorModes.filter(state.colorMode)
             // 纸的宽高比和半屏对不齐，FIT_CENTER 会在上下留一条空。
-            // 不能裁（扫描件正文贴边，一裁就切字），所以把这条空按主题背景色填上，
-            // 和阅读页、顶栏底栏是同一块底色，看起来才是"分屏铺满整屏"。
-            val bg = ColorModes.background(state.colorMode)
+            // 不能裁（扫描件正文贴边，一裁就切字），所以把这条空刷成**界面配色**
+            // （顶栏/底栏那个颜色），整块浮层和工具栏连成一体，看起来就是铺满整屏。
+            val bg = UiPrefs.barColor
             left.setBackgroundColor(bg)
             right.setBackgroundColor(bg)
             layer.setBackgroundColor(bg)
