@@ -584,6 +584,11 @@ class ReaderActivity : AppCompatActivity() {
 
     /** 横屏的"上下分屏预览"浮层 */
     private var splitPreview: View? = null
+    /** 分屏里的左右两栏；换页时直接换这两张图，不重建浮层 */
+    private var splitLeft: android.widget.ImageView? = null
+    private var splitRight: android.widget.ImageView? = null
+    /** 分屏两栏各自的宽度（创建时算好，换页复用） */
+    private var splitHalfW = 0
     private var historyDialog: android.app.Dialog? = null
 
     /** 翻页分界提示线（叠在正文上，翻完自动淡出） */
@@ -1291,10 +1296,27 @@ class ReaderActivity : AppCompatActivity() {
         layer.addView(right, android.widget.FrameLayout.LayoutParams(halfW, ViewGroup.LayoutParams.MATCH_PARENT).apply {
             leftMargin = halfW
         })
-        // 只认左下角这一下；其余触摸全部吃掉，保证"只能看"
-        layer.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_UP && inSplitCorner(e.rawX, e.rawY)) {
-                dismissSplitPreview()
+        // 分屏里也能翻页：左半屏 = 上一页，右半屏 = 下一页。
+        // 左下角那 48dp 仍然是"退出分屏"——先判角，不然会被当成上一页。
+        // 其余手势（滑动、双击、长按）一律吃掉，不让它穿透到底下的阅读列表。
+        var downX = 0f
+        var downY = 0f
+        layer.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.x
+                    downY = e.y
+                }
+                MotionEvent.ACTION_UP -> {
+                    val slop = 24 * dm.density
+                    val tap = abs(e.x - downX) < slop && abs(e.y - downY) < slop
+                    when {
+                        inSplitCorner(e.rawX, e.rawY) -> dismissSplitPreview()
+                        !tap -> Unit
+                        e.x < v.width / 2f -> stepSplit(-1)
+                        else -> stepSplit(+1)
+                    }
+                }
             }
             true
         }
@@ -1306,8 +1328,27 @@ class ReaderActivity : AppCompatActivity() {
             ),
         )
         splitPreview = layer
+        splitLeft = left
+        splitRight = right
+        splitHalfW = halfW
+        renderSplitPage(currentPage)
+    }
 
-        val page = currentPage
+    /** 分屏里翻一页：底层列表同步滚过去，退出分屏就停在新页上 */
+    private fun stepSplit(delta: Int) {
+        if (!::doc.isInitialized) return
+        val target = (currentPage + delta).coerceIn(0, doc.pageCount - 1)
+        if (target == currentPage) return
+        goToPage(target)
+        renderSplitPage(currentPage)
+    }
+
+    /** 把 [page] 的上半 / 下半画到分屏浮层的左右两栏 */
+    private fun renderSplitPage(page: Int) {
+        val layer = splitPreview ?: return
+        val left = splitLeft ?: return
+        val right = splitRight ?: return
+        val halfW = splitHalfW.takeIf { it > 0 } ?: return
         lifecycleScope.launch {
             // 和正文用同一套裁边：同样取 pageCrops / manualCrop + 留白，
             // 否则预览里会连白边一起放大，看着"边空太多"
@@ -1329,6 +1370,7 @@ class ReaderActivity : AppCompatActivity() {
                     pad = state.cropPad,
                 )
             } ?: return@launch
+            // 连着点翻页时，上一页的渲染结果可能晚到：落点页已经变了就别再画
             if (splitPreview !== layer || currentPage != page) return@launch
             val full = rendered.bitmap
             val c = rendered.crop ?: CropRect.FULL
@@ -1358,6 +1400,9 @@ class ReaderActivity : AppCompatActivity() {
     private fun dismissSplitPreview() {
         splitPreview?.let { b.root.removeView(it) }
         splitPreview = null
+        splitLeft = null
+        splitRight = null
+        splitHalfW = 0
     }
 
     private fun toggleBookmark(page: Int = currentPage) {
