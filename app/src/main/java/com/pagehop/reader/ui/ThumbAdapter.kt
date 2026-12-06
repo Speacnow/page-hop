@@ -69,7 +69,6 @@ class ThumbAdapter(
         val img: ImageView = root.findViewById(R.id.imgThumb)
         val num: TextView = root.findViewById(R.id.tvNum)
         val current: View = root.findViewById(R.id.vCurrent)
-        val currentTint: View = root.findViewById(R.id.vCurrentTint)
         var job: Job? = null
         var boundPosition: Int = -1
         var renderedWidth: Int = 0
@@ -102,10 +101,10 @@ class ThumbAdapter(
         holder.img.setColorFilter(ColorModes.filter(colorMode))
         holder.root.setBackgroundColor(ColorModes.background(colorMode))
 
-        // 高亮：长按预览松手后就只标那一页，否则标"当前阅读页"
+        // 高亮：长按预览松手后就只标那一页，否则标"当前阅读页"。
+        // 只描红框，不盖红色滤镜——那层半透明会把缩略图本身压暗，看不出内容。
         val isCurrent = if (focusPage >= 0) page == focusPage else page == currentPage
         holder.current.visibility = if (isCurrent) View.VISIBLE else View.GONE
-        holder.currentTint.visibility = if (isCurrent) View.VISIBLE else View.GONE
         holder.num.visibility = if (hideNumbers) View.GONE else View.VISIBLE
 
         // 换了页才清空；同一页因密度变化重绑时保留旧图，避免闪白

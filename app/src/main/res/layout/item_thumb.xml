@@ -11,14 +11,7 @@
         android:contentDescription="@string/thumbs"
         android:scaleType="centerCrop" />
 
-    <!-- 当前阅读页：淡红色底 + 红色描边，一眼定位"我在哪" -->
-    <View
-        android:id="@+id/vCurrentTint"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="#26FF5252"
-        android:visibility="gone" />
-
+    <!-- 当前阅读页：只描一圈红框定位"我在哪"，不再盖一层红色滤镜（会压暗缩略图本身） -->
     <TextView
         android:id="@+id/tvNum"
         android:layout_width="wrap_content"
