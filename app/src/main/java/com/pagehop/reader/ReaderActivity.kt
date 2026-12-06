@@ -2351,25 +2351,66 @@ class ReaderActivity : AppCompatActivity() {
         seek.thumbTintList = barSolid
         seek.progressBackgroundTintList = barTrack
 
-        // 底栏的收起 / 展开：收起后整条藏起来、原位置浮一个圆形展开按钮。
+        // 底栏的收起 / 展开：底栏是**浮在网格之上的一层**，收起/展开只做滑入滑出，
+        // 网格本身一像素都不动（不动 margin、不动格子尺寸），所以不会闪、也不会跳。
         // 状态存在 UiPrefs 里，所以设置页那个开关和这里永远是同一个值。
         val btnBarCollapse = v.findViewById<View>(R.id.btnBarCollapse)
         val btnBarExpand = v.findViewById<View>(R.id.btnBarExpand)
         (btnBarCollapse as? android.widget.ImageButton)?.setColorFilter(barFg)
         val barH = (46 * resources.displayMetrics.density).toInt()
 
-        fun applyBarShown(shown: Boolean) {
-            bottomBar.visibility = if (withBar && shown) View.VISIBLE else View.GONE
-            btnBarExpand.visibility = if (withBar && !shown) View.VISIBLE else View.GONE
-            // 收起时把"留给底栏的那条空带"还给格子，否则下面会露出一条黑边
-            val lp = grid.layoutParams as ViewGroup.MarginLayoutParams
-            val m = if (withBar && shown) barH else 0
-            if (lp.bottomMargin != m) {
-                lp.bottomMargin = m
-                grid.layoutParams = lp
+        var barShownNow = withBar && UiPrefs.thumbBarShown
+
+        fun applyBarShown(shown: Boolean, animate: Boolean) {
+            barShownNow = withBar && shown
+            // 收起的只是"看不见"，网格照样铺满整屏；底栏盖住的那条用内边距让出来，
+            // 这样最后一行还能滚到工具栏上面，而且改 padding 不会让格子重排
+            grid.setPadding(
+                grid.paddingLeft,
+                grid.paddingTop,
+                grid.paddingRight,
+                if (barShownNow) barH else 0,
+            )
+            bottomBar.animate().cancel()
+            btnBarExpand.animate().cancel()
+            if (!withBar) {
+                bottomBar.visibility = View.GONE
+                btnBarExpand.visibility = View.GONE
+                return
+            }
+            if (!animate) {
+                bottomBar.visibility = if (barShownNow) View.VISIBLE else View.GONE
+                bottomBar.translationY = 0f
+                bottomBar.alpha = 1f
+                btnBarExpand.visibility = if (barShownNow) View.GONE else View.VISIBLE
+                btnBarExpand.alpha = 1f
+                return
+            }
+            if (barShownNow) {
+                // 从下往上滑进来，同时把浮动按钮淡掉
+                bottomBar.visibility = View.VISIBLE
+                bottomBar.translationY = barH.toFloat()
+                bottomBar.alpha = 0f
+                bottomBar.animate().translationY(0f).alpha(1f).setDuration(180).start()
+                btnBarExpand.animate().alpha(0f).setDuration(120).withEndAction {
+                    if (barShownNow) btnBarExpand.visibility = View.GONE
+                }.start()
+            } else {
+                // 滑出去之后再真正 GONE；浮动按钮同时淡回来
+                bottomBar.animate().translationY(barH.toFloat()).alpha(0f).setDuration(180)
+                    .withEndAction {
+                        if (!barShownNow) {
+                            bottomBar.visibility = View.GONE
+                            bottomBar.translationY = 0f
+                            bottomBar.alpha = 1f
+                        }
+                    }.start()
+                btnBarExpand.visibility = View.VISIBLE
+                btnBarExpand.alpha = 0f
+                btnBarExpand.animate().alpha(1f).setDuration(180).start()
             }
         }
-        applyBarShown(UiPrefs.thumbBarShown)
+        applyBarShown(UiPrefs.thumbBarShown, animate = false)
 
         val n = doc.pageCount
         val metrics = resources.displayMetrics
@@ -2402,17 +2443,15 @@ class ReaderActivity : AppCompatActivity() {
         }
         applyCellSize()
 
-        // 展开/收起会改变网格可用高度：布局完成后再量一次，保证格子尺寸和列表锚点都对
+        // 展开/收起只动浮层：格子尺寸和位置都不变，所以这里不重算、不重排
         if (withBar) {
             btnBarCollapse.setOnClickListener {
                 UiPrefs.setThumbBarShown(this, false)
-                applyBarShown(false)
-                grid.post { applyCellSize() }
+                applyBarShown(false, animate = true)
             }
             btnBarExpand.setOnClickListener {
                 UiPrefs.setThumbBarShown(this, true)
-                applyBarShown(true)
-                grid.post { applyCellSize() }
+                applyBarShown(true, animate = true)
             }
         }
 
