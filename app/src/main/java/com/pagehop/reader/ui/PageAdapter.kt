@@ -58,6 +58,12 @@ class PageAdapter(
      */
     var quick: Boolean = false
 
+    /**
+     * 快速滑动时的渲染宽度：约屏宽的 55%，够看清版式，渲染量只有全分辨率的 1/3。
+     * 停手后会把可见页重绑成清晰图。
+     */
+    var quickWidth: Int = 480
+
     /** true = 手写笔迹，false = 框选高亮。默认必须是 false，否则一打开就没法滚动 */
     var penMode: Boolean = false
 
@@ -141,19 +147,21 @@ class PageAdapter(
         holder.job?.cancel()
         holder.job = scope.launch {
             if (quick) {
-                // 扫页中：只渲染一张低分辨率的占位图就收工。这里如果继续排全分辨率
+                // 扫页/快速滑动中：只渲染一张低分辨率的占位图就收工。这里如果继续排全分辨率
                 // 渲染，队列会被一帧一换的整页渲染堵死，反而什么都看不到（纯白）。
                 val fast = RenderEngine.loadPage(
                     doc = doc,
                     docId = docId,
                     page = position,
-                    screenWidth = 360,
+                    screenWidth = quickWidth,
                     cropHint = hint,
                     analyze = false,
                     pad = state.cropPad,
                 )
                 if (fast != null && pv.pageIndex == position) {
-                    pv.aspect = fast.aspect
+                    // 这里**不写 pv.aspect**：低分辨率位图的高宽比有取整误差，
+                    // 写回去会每来一张就 requestLayout 一次（整表重排 → 滑动时一卡一卡）。
+                    // 排版用的比例在绑定时已经按 PDF 原始尺寸算好了。
                     pv.src = fast.crop ?: CropRect.FULL
                     pv.bitmap = fast.bitmap
                 }
@@ -203,6 +211,33 @@ class PageAdapter(
 
     fun refreshPage(page: Int) {
         if (page in 0 until itemCount) notifyItemChanged(page)
+    }
+
+    /**
+     * 预渲染某一页，只为把位图放进渲染缓存——往下滑到它的时候就"秒开"，不用等。
+     * 不绑定任何 View，失败也无所谓，所以不做任何回调。
+     */
+    fun prefetch(page: Int) {
+        if (page !in 0 until doc.pageCount) return
+        val perPage = state.pageCrops[page]
+        val hint: CropRect? = when {
+            !state.cropEnabled -> CropRect.FULL
+            state.manualCrop != null -> state.manualCrop
+            perPage != null -> CropMath.expand(perPage, state.cropPad)
+            bookContent != null -> CropMath.expand(bookContent!!, state.cropPad)
+            else -> null
+        }
+        scope.launch {
+            RenderEngine.loadPage(
+                doc = doc,
+                docId = docId,
+                page = page,
+                screenWidth = (screenWidth() * renderScale).toInt(),
+                cropHint = hint,
+                analyze = false,
+                pad = state.cropPad,
+            )
+        }
     }
 
     fun release() {

@@ -413,9 +413,26 @@ class ReaderActivity : AppCompatActivity() {
             },
         )
         adapter.annotationWidthDp = UiPrefs.penWidthDp
+        // 滑动时用低分辨率占位：约 55% 屏宽，渲染量只有全分辨率的 1/3
+        adapter.quickWidth = (resources.displayMetrics.widthPixels * 0.55f).toInt().coerceAtLeast(360)
         b.pageList.adapter = adapter
 
         b.pageList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                if (!::adapter.isInitialized) return
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    main.removeCallbacks(upgradePagesAfterScroll)
+                    main.postDelayed(upgradePagesAfterScroll, 120)
+                    main.removeCallbacks(prefetchNextPage)
+                    main.postDelayed(prefetchNextPage, 700)
+                } else {
+                    main.removeCallbacks(upgradePagesAfterScroll)
+                    main.removeCallbacks(prefetchNextPage)
+                    // 拖动/惯性滑动中只渲染低分辨率占位图，滑动本身就不会被大位图卡住
+                    if (!draggingSeek) adapter.quick = true
+                }
+            }
+
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 // 退出过程中窗口会收缩重排，可能冒出一个 p=0 的滚动事件，
                 // 若不挡掉会把"第 1 页"当成当前页存下来。
@@ -522,6 +539,26 @@ class ReaderActivity : AppCompatActivity() {
         for (i in 0 until b.pageList.childCount) {
             b.pageList.getChildAt(i).invalidate()
         }
+    }
+
+    /**
+     * 滑动停下后才把可见页换成清晰图。
+     *
+     * 滑动过程中一律先用低分辨率占位（快、便宜），停手 120ms 后再补清晰图——
+     * 这样"一张张全分辨率位图往主线程里砸"就不会发生在滑动过程中。
+     */
+    private val upgradePagesAfterScroll = Runnable {
+        if (!::adapter.isInitialized || draggingSeek) return@Runnable
+        if (adapter.quick) {
+            adapter.quick = false
+            rebindVisiblePages()
+        }
+    }
+
+    /** 停手后才预渲染下一页：滑到它时已经渲染好了，不会"白一下再出来" */
+    private val prefetchNextPage = Runnable {
+        if (!::adapter.isInitialized || draggingSeek) return@Runnable
+        adapter.prefetch(currentPage + 1)
     }
 
     /** 只重绑当前可见的页，不整表刷新（整表刷新会重置滚动位置） */

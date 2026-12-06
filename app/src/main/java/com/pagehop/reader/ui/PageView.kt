@@ -164,6 +164,14 @@ class PageView @JvmOverloads constructor(
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
+    // onDraw 每帧都要用：全部复用，避免每帧 new 对象引起 GC 抖动（滑动时就是一次掉帧）
+    private val srcRect = Rect()
+    private val dstRect = RectF()
+    private val hlRect = RectF()
+    private val hlOuter = RectF()
+    private val ribbonPath = Path()
+    private var ribbonForWidth = -1f
+
     // 用显式 Handler 而不是 View.postDelayed：后者在视图未附着时会把任务压进静态队列，
     // 页面被回收时任务悬空，行为不可预期。
     private val handler = Handler(Looper.getMainLooper())
@@ -254,23 +262,23 @@ class PageView @JvmOverloads constructor(
         val top = (s.t * bmp.height).roundToInt().coerceIn(0, bmp.height - 1)
         val right = ((s.l + s.w) * bmp.width).roundToInt().coerceIn(left + 1, bmp.width)
         val bottom = ((s.t + s.h) * bmp.height).roundToInt().coerceIn(top + 1, bmp.height)
-        val srcRect = Rect(left, top, right, bottom)
-        val dst = RectF(0f, 0f, width.toFloat(), height.toFloat())
-        canvas.drawBitmap(bmp, srcRect, dst, paint)
+        srcRect.set(left, top, right, bottom)
+        dstRect.set(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.drawBitmap(bmp, srcRect, dstRect, paint)
 
         // 页与页之间不留空，用一条细线区分
         val lineH = dp(1f)
         canvas.drawRect(0f, height - lineH, width.toFloat(), height.toFloat(), dividerPaint)
 
         for (h in highlights) {
-            val r = fractionToView(h.l, h.t, h.r, h.b)
+            fractionToView(hlRect, h.l, h.t, h.r, h.b)
             hlFill.color = (h.color and 0x00FFFFFF) or (0x5A shl 24)
-            canvas.drawRect(r, hlFill)
+            canvas.drawRect(hlRect, hlFill)
             hlStroke.color = (h.color and 0x00FFFFFF) or (0xCC shl 24)
             hlStroke.strokeWidth = dp(1.4f)
-            val outer = RectF(r)
-            outer.inset(-dp(0.7f), -dp(0.7f))
-            canvas.drawRect(outer, hlStroke)
+            hlOuter.set(hlRect)
+            hlOuter.inset(-dp(0.7f), -dp(0.7f))
+            canvas.drawRect(hlOuter, hlStroke)
         }
 
         for (stroke in strokes) {
@@ -292,21 +300,24 @@ class PageView @JvmOverloads constructor(
     private fun drawBookmarkRibbon(canvas: Canvas) {
         val w = (width * 0.045f).coerceIn(dp(12f), dp(32f))
         val h = w * 1.5f
-        val right = width.toFloat() - dp(1f)
-        val left = right - w
-        val top = dp(1f)
-        val notch = h * 0.30f
-        val path = Path().apply {
-            moveTo(left, top)
-            lineTo(right, top)
-            lineTo(right, top + h)
-            lineTo(left + w / 2f, top + h - notch)
-            lineTo(left, top + h)
-            close()
+        // 路径只跟页面宽度有关：宽不变就复用，别每帧重建
+        if (ribbonForWidth != width.toFloat()) {
+            ribbonForWidth = width.toFloat()
+            val right = width.toFloat() - dp(1f)
+            val left = right - w
+            val top = dp(1f)
+            val notch = h * 0.30f
+            ribbonPath.reset()
+            ribbonPath.moveTo(left, top)
+            ribbonPath.lineTo(right, top)
+            ribbonPath.lineTo(right, top + h)
+            ribbonPath.lineTo(left + w / 2f, top + h - notch)
+            ribbonPath.lineTo(left, top + h)
+            ribbonPath.close()
         }
-        canvas.drawPath(path, bookmarkFill)
+        canvas.drawPath(ribbonPath, bookmarkFill)
         bookmarkEdge.strokeWidth = dp(1f)
-        canvas.drawPath(path, bookmarkEdge)
+        canvas.drawPath(ribbonPath, bookmarkEdge)
     }
 
     private fun drawStroke(canvas: Canvas, stroke: InkStroke) {
@@ -345,6 +356,11 @@ class PageView @JvmOverloads constructor(
 
     private fun fractionToView(l: Float, t: Float, r: Float, b: Float): RectF =
         RectF(fxToView(l), fyToView(t), fxToView(r), fyToView(b))
+
+    /** 把比例矩形写进复用对象：onDraw 每帧都要用，别每次都 new RectF（GC 抖动会掉帧） */
+    private fun fractionToView(out: RectF, l: Float, t: Float, r: Float, b: Float) {
+        out.set(fxToView(l), fyToView(t), fxToView(r), fyToView(b))
+    }
 
     private fun viewToFraction(x: Float, y: Float): PointF {
         val s = src
