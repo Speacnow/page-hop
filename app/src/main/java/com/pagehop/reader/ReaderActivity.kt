@@ -1281,7 +1281,8 @@ class ReaderActivity : AppCompatActivity() {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         }
         val layer = android.widget.FrameLayout(this).apply {
-            // 背景用阅读页自己的底色，不是死黑
+            // 背景跟阅读页一致：页面之外的空白直接用主题背景色，
+            // 不然 FIT_CENTER 留下的上下空条会是一片"没上色"的白
             setBackgroundColor(ColorModes.background(state.colorMode))
             isClickable = true
             elevation = 24f * dm.density
@@ -1305,7 +1306,6 @@ class ReaderActivity : AppCompatActivity() {
             ),
         )
         splitPreview = layer
-        Toast.makeText(this, "分屏预览：点左下角返回", Toast.LENGTH_SHORT).show()
 
         val page = currentPage
         lifecycleScope.launch {
@@ -1341,34 +1341,18 @@ class ReaderActivity : AppCompatActivity() {
             else android.graphics.Bitmap.createBitmap(full, l, t, r - l, bt - t)
             val (top, bottom) = pageHalves(bmp)
             val filter = ColorModes.filter(state.colorMode)
-            // 纸的宽高比和半屏对不齐，FIT_CENTER 必然在上下留一点空。
-            // 不能裁（扫描件正文贴边，一裁就切字），所以把这点空填成"纸色"——
-            // 取页面四角的颜色（扫描件的角一定是纸），空白就看不出来了。
-            val paper = pagePaperColor(bmp)
-            left.setBackgroundColor(paper)
-            right.setBackgroundColor(paper)
-            layer.setBackgroundColor(paper)
+            // 纸的宽高比和半屏对不齐，FIT_CENTER 会在上下留一条空。
+            // 不能裁（扫描件正文贴边，一裁就切字），所以把这条空按主题背景色填上，
+            // 和阅读页、顶栏底栏是同一块底色，看起来才是"分屏铺满整屏"。
+            val bg = ColorModes.background(state.colorMode)
+            left.setBackgroundColor(bg)
+            right.setBackgroundColor(bg)
+            layer.setBackgroundColor(bg)
             left.setColorFilter(filter)
             right.setColorFilter(filter)
             left.setImageBitmap(top)
             right.setImageBitmap(bottom)
         }
-    }
-
-    /** 取页面四角的中位色当作"纸色"：给分屏预览补上下留白用 */
-    private fun pagePaperColor(bmp: Bitmap): Int {
-        val r = IntArray(4)
-        val g = IntArray(4)
-        val b = IntArray(4)
-        val pts = arrayOf(3 to 3, bmp.width - 4 to 3, 3 to bmp.height - 4, bmp.width - 4 to bmp.height - 4)
-        pts.forEachIndexed { i, (x, y) ->
-            val c = bmp.getPixel(x.coerceIn(0, bmp.width - 1), y.coerceIn(0, bmp.height - 1))
-            r[i] = android.graphics.Color.red(c)
-            g[i] = android.graphics.Color.green(c)
-            b[i] = android.graphics.Color.blue(c)
-        }
-        r.sort(); g.sort(); b.sort()
-        return android.graphics.Color.rgb((r[1] + r[2]) / 2, (g[1] + g[2]) / 2, (b[1] + b[2]) / 2)
     }
 
     private fun dismissSplitPreview() {
