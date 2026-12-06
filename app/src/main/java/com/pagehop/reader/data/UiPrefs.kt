@@ -20,6 +20,7 @@ object UiPrefs {
     private const val K_CORNER_BTN = "corner_button"
     private const val K_TAP_PAGING = "tap_paging"
     private const val K_THUMBS_CORNER = "thumbs_corner_top_left"
+    private const val K_THUMB_BAR = "thumb_bar_shown"
     private const val K_PEN_WIDTH = "pen_width_dp"
     private const val K_FLIP_HINT = "flip_hint"
     private const val K_HINT_INSET = "flip_hint_inset"
@@ -107,6 +108,15 @@ object UiPrefs {
     var thumbSpans: Int = 5
         private set
 
+    /**
+     * 缩略图地图底部那条工具栏（页数 / 进度条 / 列数）是不是展开的。
+     *
+     * 默认收起：整屏都留给格子，右下角浮一个展开按钮；点开才有滑条。
+     * 面板里那个收起/展开按钮改的也是这个值，所以设置页和实际状态永远一致。
+     */
+    var thumbBarShown: Boolean = false
+        private set
+
     /** 长按预览时是否画红色棋盘格线 */
     var gridLines: Boolean = true
         private set
@@ -171,6 +181,7 @@ object UiPrefs {
         cornerButton = p.getBoolean(K_CORNER_BTN, true)
         tapPaging = p.getBoolean(K_TAP_PAGING, true)
         thumbsCornerTopLeft = p.getBoolean(K_THUMBS_CORNER, true)
+        thumbBarShown = p.getBoolean(K_THUMB_BAR, false)
         penWidthDp = p.getFloat(K_PEN_WIDTH, 1.6f).coerceIn(0.4f, 6f)
         flipHint = p.getBoolean(K_FLIP_HINT, true)
         flipHintInset = p.getInt(K_HINT_INSET, 3).coerceIn(0, 20)
@@ -237,6 +248,11 @@ object UiPrefs {
     fun setThumbsCornerTopLeft(ctx: Context, topLeft: Boolean) {
         thumbsCornerTopLeft = topLeft
         edit(ctx).putBoolean(K_THUMBS_CORNER, topLeft).apply()
+    }
+
+    fun setThumbBarShown(ctx: Context, shown: Boolean) {
+        thumbBarShown = shown
+        edit(ctx).putBoolean(K_THUMB_BAR, shown).apply()
     }
 
     fun setFlipHint(ctx: Context, on: Boolean) {

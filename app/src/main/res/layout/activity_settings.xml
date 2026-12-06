@@ -327,6 +327,24 @@
                 android:layout_marginTop="10dp"
                 android:orientation="vertical" />
 
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swThumbBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:text="缩略图地图底部工具栏展开"
+                android:textColor="#FFFFFFFF"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="关（默认）= 打开地图时工具栏是收起的，右下角浮一个展开按钮，格子能用满整屏；开 = 直接显示页数 / 进度条 / 列数。地图里那个收起按钮改的也是这个开关"
+                android:textColor="#99FFFFFF"
+                android:textSize="11sp" />
+
             <!-- ==================== 界面配色 ==================== -->
             <TextView
                 android:layout_width="wrap_content"

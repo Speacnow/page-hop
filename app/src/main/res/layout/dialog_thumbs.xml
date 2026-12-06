@@ -120,7 +120,38 @@
             android:layout_marginStart="8dp"
             android:textColor="#FFFFFFFF"
             android:textSize="13sp" />
+
+        <!-- 收起：点一下整条底栏藏起来，只留右下角那个浮动展开按钮 -->
+        <ImageButton
+            android:id="@+id/btnBarCollapse"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="2dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="收起工具栏"
+            android:padding="7dp"
+            android:rotation="90"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_chevron_right" />
     </LinearLayout>
+
+    <!-- 底栏收起后浮在右下角（原来那一带）的展开按钮 -->
+    <ImageButton
+        android:id="@+id/btnBarExpand"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/bg_floating_button"
+        android:contentDescription="展开工具栏"
+        android:elevation="8dp"
+        android:padding="9dp"
+        android:rotation="270"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_chevron_right"
+        android:tint="#FFFFFFFF"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/tvDensityBadge"

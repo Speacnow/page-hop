@@ -2339,7 +2339,6 @@ class ReaderActivity : AppCompatActivity() {
         val barFg = UiPrefs.barContent
         val barFaint = (barFg and 0x00FFFFFF) or 0xAA000000.toInt()
         val bottomBar = v.findViewById<View>(R.id.thumbBottom)
-        bottomBar.visibility = if (withBar) View.VISIBLE else View.GONE
         if (withBar) bottomBar.setBackgroundColor(UiPrefs.barColor)
         // 关闭按钮是"半透明黑圆 + 白叉"，白叉不跟配色走：
         // 原来按 barFg 上色，浅色配色下就成了深色叉，压在深色圆里几乎看不见
@@ -2351,6 +2350,28 @@ class ReaderActivity : AppCompatActivity() {
         seek.progressTintList = barSolid
         seek.thumbTintList = barSolid
         seek.progressBackgroundTintList = barTrack
+
+        // 底栏的收起 / 展开：收起后整条藏起来、原位置浮一个圆形展开按钮。
+        // 状态存在 UiPrefs 里，所以设置页那个开关和这里永远是同一个值。
+        val btnBarCollapse = v.findViewById<View>(R.id.btnBarCollapse)
+        val btnBarExpand = v.findViewById<View>(R.id.btnBarExpand)
+        (btnBarCollapse as? android.widget.ImageButton)?.setColorFilter(barFg)
+
+        fun applyBarShown(shown: Boolean) {
+            bottomBar.visibility = if (withBar && shown) View.VISIBLE else View.GONE
+            btnBarExpand.visibility = if (withBar && !shown) View.VISIBLE else View.GONE
+        }
+        applyBarShown(UiPrefs.thumbBarShown)
+        if (withBar) {
+            btnBarCollapse.setOnClickListener {
+                UiPrefs.setThumbBarShown(this, false)
+                applyBarShown(false)
+            }
+            btnBarExpand.setOnClickListener {
+                UiPrefs.setThumbBarShown(this, true)
+                applyBarShown(true)
+            }
+        }
 
         val n = doc.pageCount
         val metrics = resources.displayMetrics

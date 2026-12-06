@@ -109,6 +109,7 @@ class SettingsActivity : AppCompatActivity() {
         b.swCorner.setTextColor(0xFFFFFFFF.toInt())
         b.swTapPaging.setTextColor(0xFFFFFFFF.toInt())
         b.swThumbsCorner.setTextColor(0xFFFFFFFF.toInt())
+        b.swThumbBar.setTextColor(0xFFFFFFFF.toInt())
     }
 
     private fun setupAlpha() {
@@ -239,7 +240,7 @@ class SettingsActivity : AppCompatActivity() {
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(0x66005E78, 0x339E9E9E),
         )
-        for (sw in arrayOf(b.swFlipHint, b.swCorner, b.swTapPaging, b.swThumbsCorner)) {
+        for (sw in arrayOf(b.swFlipHint, b.swCorner, b.swTapPaging, b.swThumbsCorner, b.swThumbBar)) {
             sw.thumbTintList = thumbs
             sw.trackTintList = tracks
         }
@@ -261,6 +262,9 @@ class SettingsActivity : AppCompatActivity() {
 
         b.swTapPaging.isChecked = UiPrefs.tapPaging
         b.swTapPaging.setOnCheckedChangeListener { _, on -> UiPrefs.setTapPaging(this, on) }
+
+        b.swThumbBar.isChecked = UiPrefs.thumbBarShown
+        b.swThumbBar.setOnCheckedChangeListener { _, on -> UiPrefs.setThumbBarShown(this, on) }
     }
 
     /**
