@@ -2356,22 +2356,20 @@ class ReaderActivity : AppCompatActivity() {
         val btnBarCollapse = v.findViewById<View>(R.id.btnBarCollapse)
         val btnBarExpand = v.findViewById<View>(R.id.btnBarExpand)
         (btnBarCollapse as? android.widget.ImageButton)?.setColorFilter(barFg)
+        val barH = (46 * resources.displayMetrics.density).toInt()
 
         fun applyBarShown(shown: Boolean) {
             bottomBar.visibility = if (withBar && shown) View.VISIBLE else View.GONE
             btnBarExpand.visibility = if (withBar && !shown) View.VISIBLE else View.GONE
+            // 收起时把"留给底栏的那条空带"还给格子，否则下面会露出一条黑边
+            val lp = grid.layoutParams as ViewGroup.MarginLayoutParams
+            val m = if (withBar && shown) barH else 0
+            if (lp.bottomMargin != m) {
+                lp.bottomMargin = m
+                grid.layoutParams = lp
+            }
         }
         applyBarShown(UiPrefs.thumbBarShown)
-        if (withBar) {
-            btnBarCollapse.setOnClickListener {
-                UiPrefs.setThumbBarShown(this, false)
-                applyBarShown(false)
-            }
-            btnBarExpand.setOnClickListener {
-                UiPrefs.setThumbBarShown(this, true)
-                applyBarShown(true)
-            }
-        }
 
         val n = doc.pageCount
         val metrics = resources.displayMetrics
@@ -2403,6 +2401,20 @@ class ReaderActivity : AppCompatActivity() {
             if (withBar) tvDensity.text = "${glm.spanCount} 列"
         }
         applyCellSize()
+
+        // 展开/收起会改变网格可用高度：布局完成后再量一次，保证格子尺寸和列表锚点都对
+        if (withBar) {
+            btnBarCollapse.setOnClickListener {
+                UiPrefs.setThumbBarShown(this, false)
+                applyBarShown(false)
+                grid.post { applyCellSize() }
+            }
+            btnBarExpand.setOnClickListener {
+                UiPrefs.setThumbBarShown(this, true)
+                applyBarShown(true)
+                grid.post { applyCellSize() }
+            }
+        }
 
         // 默认的 DefaultItemAnimator 会在 notifyDataSetChanged 时做淡出淡入，
         // 缩放换列时看起来就是"闪一下"，这里直接关掉。
