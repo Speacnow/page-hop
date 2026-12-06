@@ -32,9 +32,15 @@ object RenderEngine {
             Thread(r, "pdfium-render").apply { priority = Thread.NORM_PRIORITY - 1 }
         }.asCoroutineDispatcher()
 
-    private const val CACHE_BYTES = 96 * 1024 * 1024
-
-    private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES) {
+    /**
+     * 位图缓存按可用堆的 1/4 给，上限 192MB。
+     * 固定 96MB 在 12GB 机器上只装得下 10 页，快速翻两屏就全被挤出去、又得重渲染。
+     */
+    private val cache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 4)
+            .coerceIn(96L * 1024 * 1024, 192L * 1024 * 1024)
+            .toInt(),
+    ) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
@@ -57,35 +63,55 @@ object RenderEngine {
         cropHint: CropRect?,
         analyze: Boolean,
         pad: Float,
-    ): RenderedPage? = withContext(dispatcher) {
-        try {
-            var display = cropHint
-            var content: CropRect? = null
-
-            if (analyze) {
-                content = analyzeCrop(doc, page)
-                display = content?.let { CropMath.expand(it, pad) } ?: CropRect.FULL
-            }
-
-            val c = display ?: CropRect.FULL
+    ): RenderedPage? {
+        // 先在调用线程同步查一次缓存：命中就直接返回，**不排队**。
+        // 渲染线程只有一条，正在渲染一页要 40~130ms；之前连缓存命中都要排进那条队列，
+        // 翻回看过的页也要等一百多毫秒，滑起来就是一顿一顿的。
+        if (!analyze && cropHint != null) {
+            val c = cropHint
             val contentW = c.w.coerceIn(0.3f, 1f)
-
-            // 裁边之后正文要铺满屏宽，所以按比例反向放大渲染分辨率
             val wanted = (screenWidth / contentW).toInt()
                 .coerceIn(screenWidth, (screenWidth * 1.55f).toInt())
             val bucket = (wanted / 16) * 16
+            val key = cacheKey(docId, page, bucket, pad)
+            cache.get(key)?.let { bmp ->
+                val aspect = (bmp.height.toFloat() / bmp.width.toFloat()) * (c.h / c.w)
+                return RenderedPage(bmp, c, null, aspect)
+            }
+        }
+        return withContext(dispatcher) {
+            try {
+                var display = cropHint
+                var content: CropRect? = null
 
-            // 留白比例会影响最终裁剪框，缓存键要带上，否则改留白不生效
-            val key = "$docId#$page#$bucket#${(pad * 1000).toInt()}"
-            val bmp = cache.get(key) ?: doc.render(page, bucket)?.also { cache.put(key, it) }
-                ?: return@withContext null
+                if (analyze) {
+                    content = analyzeCrop(doc, page)
+                    display = content?.let { CropMath.expand(it, pad) } ?: CropRect.FULL
+                }
 
-            val aspect = (bmp.height.toFloat() / bmp.width.toFloat()) * (c.h / c.w)
-            RenderedPage(bmp, display, content, aspect)
-        } catch (e: Throwable) {
-            null
+                val c = display ?: CropRect.FULL
+                val contentW = c.w.coerceIn(0.3f, 1f)
+
+                // 裁边之后正文要铺满屏宽，所以按比例反向放大渲染分辨率
+                val wanted = (screenWidth / contentW).toInt()
+                    .coerceIn(screenWidth, (screenWidth * 1.55f).toInt())
+                val bucket = (wanted / 16) * 16
+
+                // 留白比例会影响最终裁剪框，缓存键要带上，否则改留白不生效
+                val key = cacheKey(docId, page, bucket, pad)
+                val bmp = cache.get(key) ?: doc.render(page, bucket)?.also { cache.put(key, it) }
+                    ?: return@withContext null
+
+                val aspect = (bmp.height.toFloat() / bmp.width.toFloat()) * (c.h / c.w)
+                RenderedPage(bmp, display, content, aspect)
+            } catch (e: Throwable) {
+                null
+            }
         }
     }
+
+    private fun cacheKey(docId: String, page: Int, bucket: Int, pad: Float): String =
+        "$docId#$page#$bucket#${(pad * 1000).toInt()}"
 
     suspend fun thumb(doc: PdfDoc, docId: String, page: Int, width: Int): Bitmap? =
         withContext(dispatcher) {

@@ -144,6 +144,11 @@ class ReaderActivity : AppCompatActivity() {
         applyRotation()
         b = ActivityReaderBinding.inflate(layoutInflater)
         setContentView(b.root)
+        // 主动要一次高刷：这台机器的屏幕有 120/144Hz 档，但系统默认把普通应用按在 60Hz。
+        // 同样的内容、同样的帧时间，60Hz 和 120Hz 滑起来的手感差一倍——"一卡一卡"很可能是这个。
+        runCatching {
+            window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
+        }
         enableImmersiveMode()
         applyBarLayout(
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,

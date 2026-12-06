@@ -342,6 +342,20 @@ pdfium 的两个尺寸接口语义不一样：
 | `/Rotate 90`，mediabox 842×595 | 1080×1528 | 1.4148 | 181×182 ✅ |
 | `/Rotate 90`，mediabox 595×842 | 1080×763 | 0.7065 | 128×128 ✅ |
 
+### 3.14 刷新率：不主动要，就一直是 60Hz
+
+排查"滑起来一卡一卡"时量到：`dumpsys display` 里这台机器（1260×2800，支持 60/90/120/144）在 PageHop 前台时是 **mode 4 = 60Hz**。应用不主动声明帧率偏好，系统就按最省电的档跑；而 120Hz 和 60Hz 的手感差一倍——**同样的内容、同样的帧时间，看着就是"顺"和"顿"的区别**（对比 ReadEra 差距明显，就是这个）。
+
+`ReaderActivity.onCreate` 里加一句：
+
+```kotlin
+window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
+```
+
+再量 `framestats`：vsync 间隔 8.30ms（确认 120Hz），单帧耗时 4.94ms（p90 5.67ms），120 帧里只有 3 帧超过 8.3ms 预算——说明不是"扛不住 120"，是**根本没要过**。
+
+代价：常驻 120Hz 比 60Hz 费电。阅读器大部分时间是静态页面，如果以后在意续航，可以只在滑动时把 `preferredRefreshRate` 调到 120、停手后降回 60（本机 `hasArrSupport=false`，系统不会自己降）。
+
 ### 3.13 滑动流畅：滑动中降分辨率、停手再升级
 
 现象：从上往下滑的时候一卡一卡，帧率不平顺。
