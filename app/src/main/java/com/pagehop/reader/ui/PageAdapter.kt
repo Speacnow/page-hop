@@ -72,6 +72,9 @@ class PageAdapter(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** 预渲染任务：滑动一开始就取消，别跟当前屏抢渲染线程 */
+    private var prefetchJob: Job? = null
+
     class VH(val page: PageView) : RecyclerView.ViewHolder(page) {
         var job: Job? = null
     }
@@ -214,30 +217,40 @@ class PageAdapter(
     }
 
     /**
-     * 预渲染某一页，只为把位图放进渲染缓存——往下滑到它的时候就"秒开"，不用等。
-     * 不绑定任何 View，失败也无所谓，所以不做任何回调。
+     * 预渲染从 [from] 开始的 [count] 页，只为把位图放进渲染缓存——往下滑到它时就不用等。
+     * 每页之间可取消：一旦用户又开始滑，[cancelPrefetch] 立刻把剩下的丢掉，
+     * 不跟"当前屏的占位渲染"抢那条唯一的 pdfium 线程。
      */
-    fun prefetch(page: Int) {
-        if (page !in 0 until doc.pageCount) return
-        val perPage = state.pageCrops[page]
-        val hint: CropRect? = when {
-            !state.cropEnabled -> CropRect.FULL
-            state.manualCrop != null -> state.manualCrop
-            perPage != null -> CropMath.expand(perPage, state.cropPad)
-            bookContent != null -> CropMath.expand(bookContent!!, state.cropPad)
-            else -> null
+    fun prefetchRange(from: Int, count: Int) {
+        cancelPrefetch()
+        prefetchJob = scope.launch {
+            for (i in 0 until count) {
+                val page = from + i
+                if (page !in 0 until doc.pageCount) continue
+                val perPage = state.pageCrops[page]
+                val hint: CropRect? = when {
+                    !state.cropEnabled -> CropRect.FULL
+                    state.manualCrop != null -> state.manualCrop
+                    perPage != null -> CropMath.expand(perPage, state.cropPad)
+                    bookContent != null -> CropMath.expand(bookContent!!, state.cropPad)
+                    else -> null
+                }
+                RenderEngine.loadPage(
+                    doc = doc,
+                    docId = docId,
+                    page = page,
+                    screenWidth = (screenWidth() * renderScale).toInt(),
+                    cropHint = hint,
+                    analyze = false,
+                    pad = state.cropPad,
+                )
+            }
         }
-        scope.launch {
-            RenderEngine.loadPage(
-                doc = doc,
-                docId = docId,
-                page = page,
-                screenWidth = (screenWidth() * renderScale).toInt(),
-                cropHint = hint,
-                analyze = false,
-                pad = state.cropPad,
-            )
-        }
+    }
+
+    fun cancelPrefetch() {
+        prefetchJob?.cancel()
+        prefetchJob = null
     }
 
     fun release() {

@@ -422,12 +422,15 @@ class ReaderActivity : AppCompatActivity() {
                 if (!::adapter.isInitialized) return
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     main.removeCallbacks(upgradePagesAfterScroll)
-                    main.postDelayed(upgradePagesAfterScroll, 120)
+                    // 320ms 内又开始滑，说明还在连续翻页，不升级也不预渲染
+                    main.postDelayed(upgradePagesAfterScroll, 320)
                     main.removeCallbacks(prefetchNextPage)
-                    main.postDelayed(prefetchNextPage, 700)
+                    main.postDelayed(prefetchNextPage, 900)
                 } else {
                     main.removeCallbacks(upgradePagesAfterScroll)
                     main.removeCallbacks(prefetchNextPage)
+                    // 一开始滑就丢掉预渲染任务：渲染线程只有一条，先保证当前屏
+                    adapter.cancelPrefetch()
                     // 拖动/惯性滑动中只渲染低分辨率占位图，滑动本身就不会被大位图卡住
                     if (!draggingSeek) adapter.quick = true
                 }
@@ -542,23 +545,28 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 滑动停下后才把可见页换成清晰图。
+     * 滑动停下后才把"正在看的那一页"换成清晰图。
      *
-     * 滑动过程中一律先用低分辨率占位（快、便宜），停手 120ms 后再补清晰图——
-     * 这样"一张张全分辨率位图往主线程里砸"就不会发生在滑动过程中。
+     * 两个刻意的取舍：
+     * 1. **只升级当前页**，不是所有可见页。三页全升要 300ms 渲染，刚好卡在两次快速滑动之间，
+     *    下一屏的低分辨率占位就得排队等它 —— 那才是"快速滑页一卡一卡"的来源。
+     * 2. 停手 320ms 才升级。低于这个间隔说明用户还在连续翻，升级纯属浪费。
      */
     private val upgradePagesAfterScroll = Runnable {
         if (!::adapter.isInitialized || draggingSeek) return@Runnable
         if (adapter.quick) {
             adapter.quick = false
-            rebindVisiblePages()
+            adapter.refreshPage(currentPage)
         }
     }
 
-    /** 停手后才预渲染下一页：滑到它时已经渲染好了，不会"白一下再出来" */
+    /**
+     * 停手一会儿后，把接下来两页按全分辨率预渲染好。
+     * 这样往下滑的时候是直接命中缓存，不用等渲染。
+     */
     private val prefetchNextPage = Runnable {
         if (!::adapter.isInitialized || draggingSeek) return@Runnable
-        adapter.prefetch(currentPage + 1)
+        adapter.prefetchRange(currentPage + 1, 2)
     }
 
     /** 只重绑当前可见的页，不整表刷新（整表刷新会重置滚动位置） */
