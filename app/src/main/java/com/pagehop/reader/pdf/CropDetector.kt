@@ -56,16 +56,34 @@ object CropDetector {
         val rowMin = maxOf(3, w / 150)
         val colMin = maxOf(3, h / 150)
 
-        var top = -1
-        var bottom = -1
-        var left = -1
-        var right = -1
+        // 扫描件常常在紧贴页边的地方有一条 1~3px 的边框线/阴影，它整列（整行）都是暗的，
+        // 按"第一个有内容的列"来算，左边就永远裁不掉（用户看到的就是"这页左边留白没裁"）。
+        // 判据：**贴边**（前 2%）且**几乎整条都是暗的**才算边框线，跳过继续找；
+        // 正文贴着边的图（满幅插画）不会被误跳。
+        val edgeX = maxOf(2, (w * 0.02f).toInt())
+        val edgeY = maxOf(2, (h * 0.02f).toInt())
 
-        for (i in 0 until h) if (rowCount[i] >= rowMin) { top = i; break }
-        for (i in h - 1 downTo 0) if (rowCount[i] >= rowMin) { bottom = i; break }
-        for (i in 0 until w) if (colCount[i] >= colMin) { left = i; break }
-        for (i in w - 1 downTo 0) if (colCount[i] >= colMin) { right = i; break }
+        fun firstContent(count: IntArray, size: Int, min: Int, full: Int, edge: Int, forward: Boolean): Int {
+            var i = if (forward) 0 else size - 1
+            while (i in 0 until size) {
+                if (count[i] >= min) {
+                    val nearEdge = if (forward) i < edge else i >= size - edge
+                    // 贴边 + 整条暗 → 扫描边框线，跳过这一列继续找
+                    if (nearEdge && count[i] >= full * 0.8f) {
+                        i += if (forward) 1 else -1
+                        continue
+                    }
+                    return i
+                }
+                i += if (forward) 1 else -1
+            }
+            return -1
+        }
 
+        val top = firstContent(rowCount, h, rowMin, w, edgeY, forward = true)
+        val bottom = firstContent(rowCount, h, rowMin, w, edgeY, forward = false)
+        val left = firstContent(colCount, w, colMin, h, edgeX, forward = true)
+        val right = firstContent(colCount, w, colMin, h, edgeX, forward = false)
         // 整页空白（封面、纯图页）或者异常
         if (top < 0 || bottom < 0 || left < 0 || right < 0) return null
 

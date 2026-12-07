@@ -83,7 +83,8 @@ object Store {
 
             // v2 起 pageCrops 存的是"正文框"，留白在渲染时另加；
             // 旧版存的是已经加了留白的框，直接沿用会重复裁紧一次，所以作废重算。
-            if (o.optInt("cropVer", 1) < 2) state.pageCrops.clear()
+            // v3：裁边检测加了"贴边细线排除"，旧的检测结果整体作废重算
+            if (o.optInt("cropVer", 1) < 3) state.pageCrops.clear()
         } catch (e: Exception) {
             // 文件坏了就当新书，不阻塞打开
         }
@@ -102,7 +103,7 @@ object Store {
                 put("colorMode", state.colorMode.name)
                 put("cropEnabled", state.cropEnabled)
                 put("cropPad", state.cropPad.toDouble())
-                put("cropVer", 2)
+                put("cropVer", 3)
                 put("manualCrop", state.manualCrop?.toJson())
                 put("pageCrops", JSONObject().apply {
                     state.pageCrops.forEach { (k, v) -> put(k.toString(), v.toJson()) }

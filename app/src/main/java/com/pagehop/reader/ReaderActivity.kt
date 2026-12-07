@@ -1061,9 +1061,10 @@ class ReaderActivity : AppCompatActivity() {
 
         if (horizontal) seedContentFor(page)?.let { adapter.seedContent(it) }
 
-        // 换 LayoutManager 之后重新绑一次：格子尺寸/是否铺满视口都变了
+        // 只改 fitPages（setter 在真正变化时才 notify）。
+        // 这里**不要**无条件 notifyDataSetChanged：开书时它会立刻重绑，
+        // 把正在做的"裁边检测"任务取消掉 —— 裁边框就存不下来，下一页又得重测。
         adapter.fitPages = horizontal
-        adapter.notifyDataSetChanged()
 
         snapHelper = if (mode == UiPrefs.PAGE_MODE_SINGLE) {
             androidx.recyclerview.widget.PagerSnapHelper().also { it.attachToRecyclerView(b.pageList) }
