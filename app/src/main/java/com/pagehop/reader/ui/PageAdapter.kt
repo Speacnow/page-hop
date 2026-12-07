@@ -88,6 +88,11 @@ class PageAdapter(
     /** 预渲染任务：滑动一开始就取消，别跟当前屏抢渲染线程 */
     private var prefetchJob: Job? = null
 
+    /** 已释放（文档已 close）：之后任何碰 doc 的调用都要直接返回 */
+    @Volatile
+    var isReleased: Boolean = false
+        private set
+
     class VH(val page: PageView) : RecyclerView.ViewHolder(page) {
         var job: Job? = null
     }
@@ -238,6 +243,7 @@ class PageAdapter(
     }
 
     fun refreshPage(page: Int) {
+        if (isReleased) return
         if (page in 0 until itemCount) notifyItemChanged(page)
     }
 
@@ -247,6 +253,7 @@ class PageAdapter(
      * 不跟"当前屏的占位渲染"抢那条唯一的 pdfium 线程。
      */
     fun prefetchRange(from: Int, count: Int) {
+        if (isReleased) return
         cancelPrefetch()
         prefetchJob = scope.launch {
             for (i in 0 until count) {
@@ -279,6 +286,9 @@ class PageAdapter(
     }
 
     fun release() {
+        isReleased = true
+        prefetchJob?.cancel()
+        prefetchJob = null
         scope.cancel()
     }
 

@@ -584,8 +584,20 @@ class ReaderActivity : AppCompatActivity() {
      *    下一屏的低分辨率占位就得排队等它 —— 那才是"快速滑页一卡一卡"的来源。
      * 2. 停手 320ms 才升级。低于这个间隔说明用户还在连续翻，升级纯属浪费。
      */
+    /**
+     * 延迟任务（升级清晰图 / 预渲染）能不能干：页面可能已经关了。
+     * 之前只判断 adapter 是否初始化，退出阅读页后这个 Runnable 还会触发一次，
+     * 那时 pdfium 的文档已经 close()，`getItemCount()` 直接抛 "Already closed"（v0.11.50 崩溃）。
+     */
+    private fun aliveForDeferredWork(): Boolean {
+        if (isFinishing || isDestroyed) return false
+        if (!::adapter.isInitialized) return false
+        if (!::doc.isInitialized) return false
+        return adapter.isReleased.not()
+    }
+
     private val upgradePagesAfterScroll = Runnable {
-        if (!::adapter.isInitialized || draggingSeek) return@Runnable
+        if (!aliveForDeferredWork() || draggingSeek) return@Runnable
         if (adapter.quick) {
             adapter.quick = false
             adapter.refreshPage(currentPage)
@@ -597,7 +609,7 @@ class ReaderActivity : AppCompatActivity() {
      * 这样往下滑的时候是直接命中缓存，不用等渲染。
      */
     private val prefetchNextPage = Runnable {
-        if (!::adapter.isInitialized || draggingSeek) return@Runnable
+        if (!aliveForDeferredWork() || draggingSeek) return@Runnable
         adapter.prefetchRange(currentPage + 1, 1)
     }
 
@@ -884,6 +896,10 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         main.removeCallbacks(persistRunnable)
+        // 这两个是"停手后才跑"的延迟任务：不摘掉的话，销毁之后还会跑一次，
+        // 那时 doc 已经 close，会抛 Already closed
+        main.removeCallbacks(upgradePagesAfterScroll)
+        main.removeCallbacks(prefetchNextPage)
         cancelPendingJump()
         if (::adapter.isInitialized) adapter.release()
         // onCreate 提前 finish 的路径（没有 uri、打不开文件）也会走到这里，

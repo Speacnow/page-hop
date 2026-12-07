@@ -158,6 +158,17 @@ fun contentFor(bg: Int): Int {
 - **横向模式关掉捏合缩放**（`ZoomFrame.zoomEnabled = false`）：左右拖动要留给翻页，缩放会和翻页抢同一个手势。"居中放大"按钮在这个模式下也藏起来。
 - 音量键 / 点击翻屏：横向按"一屏宽"滚，单页模式忽略重叠比例（一页就是一屏）。
 
+### 3.3.3 延迟任务必须能被销毁打断（v0.11.51）
+
+"停手 1 秒升级清晰图 / 2 秒预渲染"是 `Handler.postDelayed` 的两个 Runnable。退出阅读页时 `onDestroy` 会先 `adapter.release()`，随后异步在线程里 `doc.close()`；但这两个 Runnable 不会被自动取消，1 秒后照样跑，`adapter.refreshPage()` → `getItemCount()` → `doc.pageCount` → pdfium 抛 `Already closed`，直接崩。
+
+两条都要有：
+
+1. `onDestroy` 里 `main.removeCallbacks(...)` 摘掉它们；
+2. Runnable 自身先过一遍 `aliveForDeferredWork()`（`isFinishing/isDestroyed`、adapter 已初始化、doc 已初始化、adapter 未 release），并让 `PageAdapter.release()` 置 `isReleased`，`refreshPage/prefetchRange` 见到就返回。
+
+只做第 1 条不够：`removeCallbacks` 和"已经排进队列正在执行"之间有竞态，第 2 条才是兜底。
+
 ### 3.4 缩略图地图：一屏看完一本书
 
 全屏网格，一个格子 = 一页。三件事值得说：
