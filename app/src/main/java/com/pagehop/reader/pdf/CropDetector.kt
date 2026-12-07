@@ -68,8 +68,10 @@ object CropDetector {
             while (i in 0 until size) {
                 if (count[i] >= min) {
                     val nearEdge = if (forward) i < edge else i >= size - edge
-                    // 贴边 + 整条暗 → 扫描边框线，跳过这一列继续找
-                    if (nearEdge && count[i] >= full * 0.8f) {
+                    // 贴边那一小段：要"够密"才算正文。
+                    // 扫描件的边框线/阴影、装订孔、上一页透过来的一点墨，都是贴边的稀疏暗像素，
+                    // 只按"这一列有几个暗点"算，它们就足够把左边顶到 0（留白永远裁不掉）。
+                    if (nearEdge && count[i] < full * 0.15f) {
                         i += if (forward) 1 else -1
                         continue
                     }

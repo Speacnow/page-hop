@@ -140,7 +140,8 @@ object RenderEngine {
     private fun analyzeCrop(doc: PdfDoc, page: Int): CropRect? {
         val small = doc.render(page, 360) ?: return null
         return try {
-            CropDetector.detect(small)
+            val r = CropDetector.detect(small)
+            r
         } finally {
             if (!small.isRecycled) small.recycle()
         }
