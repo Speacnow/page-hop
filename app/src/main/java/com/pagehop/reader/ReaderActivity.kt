@@ -418,8 +418,8 @@ class ReaderActivity : AppCompatActivity() {
             initialContent = seedContentFor(currentPage),
         )
         adapter.annotationWidthDp = UiPrefs.penWidthDp
-        // 滑动时用低分辨率占位：约 55% 屏宽，渲染量只有全分辨率的 1/3
-        adapter.quickWidth = (resources.displayMetrics.widthPixels * 0.55f).toInt().coerceAtLeast(360)
+        // 滑动时用低分辨率占位：约 50% 屏宽，渲染量只有全分辨率的 1/4
+        adapter.quickWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt().coerceAtLeast(360)
         b.pageList.adapter = adapter
         applyPageMode(keepPage = false)
 
@@ -428,10 +428,11 @@ class ReaderActivity : AppCompatActivity() {
                 if (!::adapter.isInitialized) return
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     main.removeCallbacks(upgradePagesAfterScroll)
-                    // 320ms 内又开始滑，说明还在连续翻页，不升级也不预渲染
-                    main.postDelayed(upgradePagesAfterScroll, 320)
+                    // 停够 1 秒才升级成清晰图：翻页间隙里塞一次全分辨率渲染（约 100ms），
+                    // 下一页的占位图就要排队等它 —— 手感就是"每翻一页卡一下"
+                    main.postDelayed(upgradePagesAfterScroll, 1000)
                     main.removeCallbacks(prefetchNextPage)
-                    main.postDelayed(prefetchNextPage, 900)
+                    main.postDelayed(prefetchNextPage, 2000)
                 } else {
                     main.removeCallbacks(upgradePagesAfterScroll)
                     main.removeCallbacks(prefetchNextPage)
@@ -597,7 +598,7 @@ class ReaderActivity : AppCompatActivity() {
      */
     private val prefetchNextPage = Runnable {
         if (!::adapter.isInitialized || draggingSeek) return@Runnable
-        adapter.prefetchRange(currentPage + 1, 2)
+        adapter.prefetchRange(currentPage + 1, 1)
     }
 
     /** 只重绑当前可见的页，不整表刷新（整表刷新会重置滚动位置） */
