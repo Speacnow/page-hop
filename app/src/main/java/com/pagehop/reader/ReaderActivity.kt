@@ -426,6 +426,7 @@ class ReaderActivity : AppCompatActivity() {
         // 滑动时用低分辨率占位：约 55% 屏宽，渲染量只有全分辨率的 1/3
         adapter.quickWidth = (resources.displayMetrics.widthPixels * 0.55f).toInt().coerceAtLeast(360)
         b.pageList.adapter = adapter
+        applyPageMode(keepPage = false)
 
         b.pageList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
@@ -450,14 +451,39 @@ class ReaderActivity : AppCompatActivity() {
                 // 退出过程中窗口会收缩重排，可能冒出一个 p=0 的滚动事件，
                 // 若不挡掉会把"第 1 页"当成当前页存下来。
                 if (isFinishing || isDestroyed) return
-                val p = (rv.layoutManager as? LinearLayoutManager)
-                    ?.findFirstVisibleItemPosition() ?: return
+                val lm = rv.layoutManager as? LinearLayoutManager ?: return
+                // 左右翻页时用"最靠近屏幕中间的那一页"当当前页：
+                // 连续模式下一页只滑了一半时，左边还露着上一页，按 firstVisible 算会一直显示旧页码
+                val p = if (UiPrefs.pageMode == UiPrefs.PAGE_MODE_VERTICAL) {
+                    lm.findFirstVisibleItemPosition()
+                } else {
+                    pageNearestCenter(lm)
+                }
                 if (restoring) return
                 // 逐页滚动不算历史：只更新当前页
                 if (p >= 0 && p != currentPage) setPage(p)
                 schedulePersist()
             }
         })
+    }
+
+    /** 屏幕中线附近的那一页（横向翻页用） */
+    private fun pageNearestCenter(lm: LinearLayoutManager): Int {
+        val rv = b.pageList
+        val center = rv.width / 2
+        var best = lm.findFirstVisibleItemPosition()
+        var bestDist = Int.MAX_VALUE
+        for (i in 0 until rv.childCount) {
+            val ch = rv.getChildAt(i) ?: continue
+            val pos = rv.getChildAdapterPosition(ch)
+            if (pos == RecyclerView.NO_POSITION) continue
+            val d = kotlin.math.abs((ch.left + ch.right) / 2 - center)
+            if (d < bestDist) {
+                bestDist = d
+                best = pos
+            }
+        }
+        return best
     }
 
     private fun updateIndicator() {
@@ -852,6 +878,8 @@ class ReaderActivity : AppCompatActivity() {
         if (::b.isInitialized) {
             applyBarTheme()
             updateCornerButton()
+            // 设置页里改了翻页方式：回来立刻生效，并停在原来那一页
+            if (UiPrefs.pageMode != appliedPageMode) applyPageMode(keepPage = true)
         }
     }
 
@@ -979,6 +1007,62 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /** 把"界面配色"应用到顶栏/底栏（图标、文字、滑条一起跟着变） */
+    /** 当前已经生效的翻页方式（null = 还没应用过） */
+    private var appliedPageMode: Int? = null
+    private var snapHelper: androidx.recyclerview.widget.SnapHelper? = null
+
+    /**
+     * 按设置切换翻页方式：
+     * 0 = 上下滑动（连续）、1 = 左右滑动（连续）、2 = 单页翻页（左右 + 吸附）。
+     */
+    private fun applyPageMode(keepPage: Boolean) {
+        if (!::adapter.isInitialized) return
+        val mode = UiPrefs.pageMode
+        val horizontal = mode != UiPrefs.PAGE_MODE_VERTICAL
+        val page = currentPage
+
+        snapHelper?.attachToRecyclerView(null)
+
+        val lm = if (horizontal) {
+            LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
+        } else {
+            LinearLayoutManager(this)
+        }
+        b.pageList.layoutManager = lm
+
+        // 换 LayoutManager 之后重新绑一次：格子尺寸/是否铺满视口都变了
+        adapter.fitPages = horizontal
+        adapter.notifyDataSetChanged()
+
+        snapHelper = if (mode == UiPrefs.PAGE_MODE_SINGLE) {
+            androidx.recyclerview.widget.PagerSnapHelper().also { it.attachToRecyclerView(b.pageList) }
+        } else {
+            null
+        }
+
+        // 横向翻页时关掉捏合缩放：左右拖动要留给翻页（缩放会和翻页抢同一个手势）；
+        // "居中放大"是给缩放用的，横向模式下用不上，先藏起来免得点了没反应
+        b.zoomFrame.zoomEnabled = !horizontal
+        b.btnCenterZoom.visibility = if (horizontal) View.GONE else View.VISIBLE
+        if (horizontal) b.zoomFrame.resetZoom()
+
+        appliedPageMode = mode
+        if (keepPage) {
+            // 换 LayoutManager + 重绑会让列表先滚回第 0 项：这段时间的滚动事件全部忽略，
+            // 否则"当前页"会被改写成 1（页码显示成 2 / 30 就是这个原因）
+            restoring = true
+            currentPage = page
+            b.pageList.post {
+                lm.scrollToPositionWithOffset(page, 0)
+                currentPage = page
+                updateIndicator()
+                b.pageList.postDelayed({ restoring = false }, 400)
+            }
+        } else {
+            updateIndicator()
+        }
+    }
+
     private fun applyBarTheme() {
         val bg = UiPrefs.barColor
         val fg = UiPrefs.barContent
@@ -2920,6 +3004,17 @@ class ReaderActivity : AppCompatActivity() {
     private fun scrollByViewport(forward: Boolean) {
         if (!::adapter.isInitialized) return
         val view = b.pageList
+        // 横向翻页（左右滑动 / 单页）：按"一屏宽"翻，不是按高度
+        if (UiPrefs.pageMode != UiPrefs.PAGE_MODE_VERTICAL) {
+            val w = (view.width - view.paddingLeft - view.paddingRight).coerceAtLeast(1)
+            val overlapH = UiPrefs.volumeOverlap.coerceIn(0, 40) / 100f
+            // 单页翻页时重叠没有意义：一页就是一屏
+            val ratio = if (UiPrefs.pageMode == UiPrefs.PAGE_MODE_SINGLE) 1f else (1f - overlapH)
+            val dx = (w * ratio).toInt().coerceAtLeast(1)
+            view.scrollBy(if (forward) dx else -dx, 0)
+            schedulePersist()
+            return
+        }
         val screen = b.zoomFrame.scale.coerceAtLeast(1f)
         // 正文区 = 列表高度减掉上下工具栏占用的 padding（工具栏收起时 padding 是 0）。
         // 全部现算：换机型、转屏、收起工具栏、缩放之后都跟着变，没有任何写死的像素。
@@ -2994,6 +3089,16 @@ class ReaderActivity : AppCompatActivity() {
     private fun handleZoneTap(x: Float, y: Float) {
         val w = resources.displayMetrics.widthPixels.toFloat()
         val h = resources.displayMetrics.heightPixels.toFloat()
+        // 横向翻页：只有左右翻页，中间那一半还是开关工具栏
+        if (UiPrefs.pageMode != UiPrefs.PAGE_MODE_VERTICAL) {
+            val fx = x / w
+            when {
+                fx < 0.25f -> scrollByViewport(forward = false)
+                fx > 0.75f -> scrollByViewport(forward = true)
+                else -> toggleBars()
+            }
+            return
+        }
         val left = x / w
         val right = (w - x) / w
         val top = y / h

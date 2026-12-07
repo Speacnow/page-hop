@@ -28,6 +28,17 @@ class ZoomFrame @JvmOverloads constructor(
     var minScale: Float = 1f
     var maxScale: Float = 3f
 
+    /**
+     * false = 完全不接管手势（横向翻页模式）：那里左右拖动要翻页，
+     * 捏合也容易和翻页手势打架，所以干脆关掉缩放。
+     */
+    var zoomEnabled: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) resetZoom()
+        }
+
     /** 缩放比例变化（实时） */
     var onScaleChanged: ((Float) -> Unit)? = null
     /** 手势结束，可以按新比例重新渲染 */
@@ -150,6 +161,7 @@ class ZoomFrame @JvmOverloads constructor(
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (!zoomEnabled) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 handling = false
@@ -190,6 +202,7 @@ class ZoomFrame @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!zoomEnabled) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (e.pointerCount == 2) {

@@ -44,9 +44,55 @@ class PageView @JvmOverloads constructor(
             val v = value.coerceIn(0.2f, 6f)
             if (abs(field - v) > 0.0005f) {
                 field = v
+                if (fitToViewport) updatePageRect()
                 if (isLaidOut) requestLayout() else invalidate()
             }
         }
+
+    /**
+     * true = 横向翻页模式：这个 View 占满整个视口，页面按比例居中绘制（上下留边），
+     * false = 纵向连续滚动：View 高度就按页面比例撑开。
+     */
+    var fitToViewport: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updatePageRect()
+            requestLayout()
+        }
+
+    // 页面实际绘制区域（相对本 View）。纵向模式下 = 整个 View
+    private var pageL = 0f
+    private var pageT = 0f
+    private var pageW = 0f
+    private var pageH = 0f
+
+    private fun updatePageRect() {
+        if (!fitToViewport) {
+            pageL = 0f
+            pageT = 0f
+            pageW = width.toFloat()
+            pageH = height.toFloat()
+            return
+        }
+        val w = width.toFloat().coerceAtLeast(1f)
+        val h = height.toFloat().coerceAtLeast(1f)
+        var pw = w
+        var ph = pw * aspect
+        if (ph > h) {
+            ph = h
+            pw = (ph / aspect).coerceAtLeast(1f)
+        }
+        pageW = pw
+        pageH = ph
+        pageL = (w - pw) / 2f
+        pageT = (h - ph) / 2f
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updatePageRect()
+    }
 
     var bitmap: Bitmap? = null
         set(value) {
@@ -217,12 +263,18 @@ class PageView @JvmOverloads constructor(
     private fun penWidthForCurrentZoom(): Float {
         // 0.0038 是 1.6dp 时对应的"页面宽度比例"，按比例缩放才能让粗细设置真正生效
         val ratio = penWidthDp / 421f
-        val base = max(dp(penWidthDp), ratio * width.toFloat() / src.w.coerceAtLeast(0.05f))
+        val base = max(dp(penWidthDp), ratio * pageW.coerceAtLeast(1f) / src.w.coerceAtLeast(0.05f))
         return max(dp(penWidthDp * 0.6f), base / hostZoom())
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1)
+        if (fitToViewport) {
+            // 横向翻页：占满父容器给的尺寸，页面在内部居中
+            val h = MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(1)
+            setMeasuredDimension(w, h)
+            return
+        }
         val h = (w * aspect).roundToInt().coerceAtLeast(1)
         setMeasuredDimension(w, h)
     }
@@ -240,12 +292,12 @@ class PageView @JvmOverloads constructor(
             // 先用"纸色"铺满这一页，别让深色背景漏出来闪一下
             val paperFilter = ColorModes.filter(ColorModes.active)
             if (paperPaint.colorFilter !== paperFilter) paperPaint.colorFilter = paperFilter
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paperPaint)
+            canvas.drawRect(pageL, pageT, pageL + pageW, pageT + pageH, paperPaint)
             val err = errorText
             if (err != null) {
                 errPaint.textSize = dp(14f)
-                val y = height / 2f - (errPaint.descent() + errPaint.ascent()) / 2f
-                canvas.drawText(err, width / 2f, y, errPaint)
+                val y = pageT + pageH / 2f - (errPaint.descent() + errPaint.ascent()) / 2f
+                canvas.drawText(err, pageL + pageW / 2f, y, errPaint)
             }
             return
         }
@@ -263,12 +315,14 @@ class PageView @JvmOverloads constructor(
         val right = ((s.l + s.w) * bmp.width).roundToInt().coerceIn(left + 1, bmp.width)
         val bottom = ((s.t + s.h) * bmp.height).roundToInt().coerceIn(top + 1, bmp.height)
         srcRect.set(left, top, right, bottom)
-        dstRect.set(0f, 0f, width.toFloat(), height.toFloat())
+        dstRect.set(pageL, pageT, pageL + pageW, pageT + pageH)
         canvas.drawBitmap(bmp, srcRect, dstRect, paint)
 
-        // 页与页之间不留空，用一条细线区分
-        val lineH = dp(1f)
-        canvas.drawRect(0f, height - lineH, width.toFloat(), height.toFloat(), dividerPaint)
+        // 页与页之间不留空，用一条细线区分（横向翻页模式不画：页面本身是独立的一张）
+        if (!fitToViewport) {
+            val lineH = dp(1f)
+            canvas.drawRect(0f, height - lineH, width.toFloat(), height.toFloat(), dividerPaint)
+        }
 
         for (h in highlights) {
             fractionToView(hlRect, h.l, h.t, h.r, h.b)
@@ -298,14 +352,14 @@ class PageView @JvmOverloads constructor(
 
     /** 书签带：贴在页面右上角，下面挖一个 V 口，像插了张书签 */
     private fun drawBookmarkRibbon(canvas: Canvas) {
-        val w = (width * 0.045f).coerceIn(dp(12f), dp(32f))
+        val w = (pageW * 0.045f).coerceIn(dp(12f), dp(32f))
         val h = w * 1.5f
         // 路径只跟页面宽度有关：宽不变就复用，别每帧重建
-        if (ribbonForWidth != width.toFloat()) {
-            ribbonForWidth = width.toFloat()
-            val right = width.toFloat() - dp(1f)
+        if (ribbonForWidth != pageW) {
+            ribbonForWidth = pageW
+            val right = pageL + pageW - dp(1f)
             val left = right - w
-            val top = dp(1f)
+            val top = pageT + dp(1f)
             val notch = h * 0.30f
             ribbonPath.reset()
             ribbonPath.moveTo(left, top)
@@ -334,7 +388,7 @@ class PageView @JvmOverloads constructor(
         // 笔宽按页面宽度换算，缩放/裁边变化时粗细保持一致
         inkPaint.strokeWidth = max(
             dp(0.5f),
-            stroke.width * (width.toFloat() / src.w.coerceAtLeast(0.05f)),
+            stroke.width * (pageW.coerceAtLeast(1f) / src.w.coerceAtLeast(0.05f)),
         )
         inkPaint.color = (stroke.color and 0x00FFFFFF) or (0xF0 shl 24)
         canvas.drawPath(path, inkPaint)
@@ -351,8 +405,8 @@ class PageView @JvmOverloads constructor(
         }
     }
 
-    private fun fxToView(f: Float): Float = ((f - src.l) / src.w) * width.toFloat()
-    private fun fyToView(f: Float): Float = ((f - src.t) / src.h) * height.toFloat()
+    private fun fxToView(f: Float): Float = pageL + ((f - src.l) / src.w) * pageW
+    private fun fyToView(f: Float): Float = pageT + ((f - src.t) / src.h) * pageH
 
     private fun fractionToView(l: Float, t: Float, r: Float, b: Float): RectF =
         RectF(fxToView(l), fyToView(t), fxToView(r), fyToView(b))
@@ -364,8 +418,8 @@ class PageView @JvmOverloads constructor(
 
     private fun viewToFraction(x: Float, y: Float): PointF {
         val s = src
-        val fx = s.l + (x / width.toFloat().coerceAtLeast(1f)) * s.w
-        val fy = s.t + (y / height.toFloat().coerceAtLeast(1f)) * s.h
+        val fx = s.l + ((x - pageL) / pageW.coerceAtLeast(1f)) * s.w
+        val fy = s.t + ((y - pageT) / pageH.coerceAtLeast(1f)) * s.h
         return PointF(fx.coerceIn(0f, 1f), fy.coerceIn(0f, 1f))
     }
 
@@ -514,7 +568,7 @@ class PageView @JvmOverloads constructor(
         val simplified = InkStroke.simplify(frac, 0.0012f)
         if (simplified.size >= 4) {
             // 视图像素 → "页面宽度的比例"
-            val fracWidth = penStrokePx * src.w / width.toFloat().coerceAtLeast(1f)
+            val fracWidth = penStrokePx * src.w / pageW.coerceAtLeast(1f)
             onStrokeDrawn?.invoke(simplified, fracWidth.coerceIn(0.0004f, 0.02f))
         }
         rawPoints.clear()
@@ -573,9 +627,9 @@ class PageView @JvmOverloads constructor(
         val pad = dp(2f)
         val x = fxToView(n.x)
         val y = fyToView(n.y)
-        val textSize = (n.size * width).coerceAtLeast(dp(9f))
+        val textSize = (n.size * pageW).coerceAtLeast(dp(9f))
         notePaint.textSize = textSize
-        val maxWidth = (width - x - pad * 2).coerceAtLeast(textSize * 4)
+        val maxWidth = (pageL + pageW - x - pad * 2).coerceAtLeast(textSize * 4)
         val lines = ArrayList<String>()
         for (para in n.text.split("\n")) {
             var rest = para
@@ -631,7 +685,7 @@ class PageView @JvmOverloads constructor(
     /** 点中笔迹或高亮就走编辑，返回是否命中 */
     private fun hitTestAndDispatch(x: Float, y: Float): Boolean {
         val p = viewToFraction(x, y)
-        val tol = max(0.012f, dp(18f) / width.toFloat() * src.w)
+        val tol = max(0.012f, dp(18f) / pageW.coerceAtLeast(1f) * src.w)
         var bestStroke: InkStroke? = null
         var bestDist = Float.MAX_VALUE
         for (s in strokes) {

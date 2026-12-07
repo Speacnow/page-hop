@@ -42,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
         applyBar()
 
         setupAlpha()
+        setupPageMode()
         setupGridSwitch()
         setupVolumeSwitch()
         setupExtraSwitches()
@@ -127,6 +128,24 @@ class SettingsActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
+    }
+
+    /** 翻页方式：上下滑动 / 左右滑动 / 单页翻页 */
+    private fun setupPageMode() {
+        val chips = arrayOf(b.tvModeVertical, b.tvModeHorizontal, b.tvModeSingle)
+        fun paint() {
+            for ((i, tv) in chips.withIndex()) {
+                tv.isSelected = i == UiPrefs.pageMode
+                tv.setTextColor(if (i == UiPrefs.pageMode) 0xFFFFFFFF.toInt() else 0xB3FFFFFF.toInt())
+            }
+        }
+        for ((i, tv) in chips.withIndex()) {
+            tv.setOnClickListener {
+                UiPrefs.setPageMode(this, i)
+                paint()
+            }
+        }
+        paint()
     }
 
     private fun setupGridSwitch() {

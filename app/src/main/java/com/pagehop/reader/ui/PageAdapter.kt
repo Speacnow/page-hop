@@ -67,6 +67,17 @@ class PageAdapter(
     /** true = 手写笔迹，false = 框选高亮。默认必须是 false，否则一打开就没法滚动 */
     var penMode: Boolean = false
 
+    /**
+     * true = 横向翻页（左右滑动 / 单页翻页）：每页占满整个视口，页面居中绘制。
+     * false = 纵向连续滚动（默认）。
+     */
+    var fitPages: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyDataSetChanged()
+        }
+
     /** 整本书的正文框估计：先用它排版，避免每页高度在检测前后跳变 */
     private var bookContent: CropRect? = null
 
@@ -81,11 +92,12 @@ class PageAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val pv = PageView(parent.context)
-        // 页面之间不留缝：整本书是连续的一片
+        // 纵向：页面之间不留缝，整本书是连续的一片；横向：一页占满整个视口
         pv.layoutParams = RecyclerView.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
+            if (fitPages) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
         )
+        pv.fitToViewport = fitPages
         return VH(pv)
     }
 
@@ -93,6 +105,7 @@ class PageAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val pv = holder.page
+        pv.fitToViewport = fitPages
         // 同一页重新绑定时保留旧位图：缩放/改裁边后会重绑，若这里清空就会闪一下白
         val samePage = pv.pageIndex == position
         pv.pageIndex = position

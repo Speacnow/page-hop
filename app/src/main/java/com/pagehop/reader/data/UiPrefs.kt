@@ -8,6 +8,10 @@ import android.graphics.Color
  */
 object UiPrefs {
 
+    const val PAGE_MODE_VERTICAL = 0
+    const val PAGE_MODE_HORIZONTAL = 1
+    const val PAGE_MODE_SINGLE = 2
+
     private const val NAME = "ui"
     private const val K_ALPHA = "preview_alpha"
     private const val K_GRID = "grid_lines"
@@ -22,6 +26,7 @@ object UiPrefs {
     private const val K_THUMBS_CORNER = "thumbs_corner_top_left"
     private const val K_THUMB_BAR = "thumb_bar_shown"
     private const val K_CENTER_ZOOM = "center_zoom"
+    private const val K_PAGE_MODE = "page_mode"
     private const val K_PEN_WIDTH = "pen_width_dp"
     private const val K_FLIP_HINT = "flip_hint"
     private const val K_HINT_INSET = "flip_hint_inset"
@@ -125,6 +130,10 @@ object UiPrefs {
     var centerZoom: Boolean = false
         private set
 
+    /** 翻页方式：0 = 上下滑动（默认），1 = 左右滑动，2 = 单页翻页 */
+    var pageMode: Int = PAGE_MODE_VERTICAL
+        private set
+
     /** 长按预览时是否画红色棋盘格线 */
     var gridLines: Boolean = true
         private set
@@ -191,6 +200,7 @@ object UiPrefs {
         thumbsCornerTopLeft = p.getBoolean(K_THUMBS_CORNER, true)
         thumbBarShown = p.getBoolean(K_THUMB_BAR, false)
         centerZoom = p.getBoolean(K_CENTER_ZOOM, false)
+        pageMode = p.getInt(K_PAGE_MODE, PAGE_MODE_VERTICAL).coerceIn(0, 2)
         penWidthDp = p.getFloat(K_PEN_WIDTH, 1.6f).coerceIn(0.4f, 6f)
         flipHint = p.getBoolean(K_FLIP_HINT, true)
         flipHintInset = p.getInt(K_HINT_INSET, 3).coerceIn(0, 20)
@@ -267,6 +277,11 @@ object UiPrefs {
     fun setCenterZoom(ctx: Context, on: Boolean) {
         centerZoom = on
         edit(ctx).putBoolean(K_CENTER_ZOOM, on).apply()
+    }
+
+    fun setPageMode(ctx: Context, mode: Int) {
+        pageMode = mode.coerceIn(0, 2)
+        edit(ctx).putInt(K_PAGE_MODE, pageMode).apply()
     }
 
     fun setFlipHint(ctx: Context, on: Boolean) {
