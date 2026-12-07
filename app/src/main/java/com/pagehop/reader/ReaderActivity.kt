@@ -191,6 +191,7 @@ class ReaderActivity : AppCompatActivity() {
         b.btnThumbs.setOnClickListener { showThumbMap() }
         b.btnColor.setOnClickListener { showColorMenu() }
         b.btnCrop.setOnClickListener { showCropMenu() }
+        b.btnCenterZoom.setOnClickListener { toggleCenterZoom() }
         b.btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
@@ -272,6 +273,10 @@ class ReaderActivity : AppCompatActivity() {
             applyPagePadding()
             updateCornerButton()
         }
+
+        // 居中放大模式（顶栏那朵花）：以屏幕中心为锚点缩放，只允许上下滑动
+        b.zoomFrame.centerZoomOnly = UiPrefs.centerZoom
+        updateCenterZoomStyle()
 
         // 停手后按当前缩放倍率重画可见页：放大 2 倍仍按 1x 渲染会糊成一片
         b.zoomFrame.onScaleSettled = { s ->
@@ -981,9 +986,10 @@ class ReaderActivity : AppCompatActivity() {
         b.bottomBar.setBackgroundColor(bg)
 
         updateHistoryButtons()
-        for (v in arrayOf<View>(b.btnBack, b.btnToc, b.btnColor, b.btnCrop, b.btnText, b.btnSettings, b.btnMore, b.btnThumbs)) {
+        for (v in arrayOf<View>(b.btnBack, b.btnToc, b.btnColor, b.btnCrop, b.btnCenterZoom, b.btnText, b.btnSettings, b.btnMore, b.btnThumbs)) {
             (v as? android.widget.ImageButton)?.setColorFilter(fg)
         }
+        updateCenterZoomStyle()
         b.tvPage.setTextColor(fg)
         // 当前页 / 总页数：同一个字重、同一个字号、同一个颜色
         b.tvTotal.setTextColor(fg)
@@ -2029,6 +2035,20 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /** 批注模式开启时，把顶栏那个「批注」图标点亮，一眼能看出当前在写字 */
+    /** 居中放大开关：打开后只能以屏幕中心缩放、只能上下滑动 */
+    private fun toggleCenterZoom() {
+        val on = !UiPrefs.centerZoom
+        UiPrefs.setCenterZoom(this, on)
+        b.zoomFrame.centerZoomOnly = on
+        updateCenterZoomStyle()
+    }
+
+    private fun updateCenterZoomStyle() {
+        val on = UiPrefs.centerZoom
+        b.btnCenterZoom.setBackgroundResource(if (on) R.drawable.bg_active_item else 0)
+        (b.btnCenterZoom as? android.widget.ImageButton)?.setColorFilter(UiPrefs.barContent)
+    }
+
     private fun updatePenButtonStyle() {
         b.ivHighlight.setColorFilter(
             if (penMode) 0xFFFF5252.toInt() else UiPrefs.barContent,

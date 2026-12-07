@@ -21,6 +21,7 @@ object UiPrefs {
     private const val K_TAP_PAGING = "tap_paging"
     private const val K_THUMBS_CORNER = "thumbs_corner_top_left"
     private const val K_THUMB_BAR = "thumb_bar_shown"
+    private const val K_CENTER_ZOOM = "center_zoom"
     private const val K_PEN_WIDTH = "pen_width_dp"
     private const val K_FLIP_HINT = "flip_hint"
     private const val K_HINT_INSET = "flip_hint_inset"
@@ -117,6 +118,13 @@ object UiPrefs {
     var thumbBarShown: Boolean = false
         private set
 
+    /**
+     * 居中放大：只能以屏幕中心为锚点缩放，只允许上下滑动（不能左右平移）。
+     * 适合"放大字号顺着读一页页看"，不会因为左右滑把正文滑出屏幕。
+     */
+    var centerZoom: Boolean = false
+        private set
+
     /** 长按预览时是否画红色棋盘格线 */
     var gridLines: Boolean = true
         private set
@@ -182,6 +190,7 @@ object UiPrefs {
         tapPaging = p.getBoolean(K_TAP_PAGING, true)
         thumbsCornerTopLeft = p.getBoolean(K_THUMBS_CORNER, true)
         thumbBarShown = p.getBoolean(K_THUMB_BAR, false)
+        centerZoom = p.getBoolean(K_CENTER_ZOOM, false)
         penWidthDp = p.getFloat(K_PEN_WIDTH, 1.6f).coerceIn(0.4f, 6f)
         flipHint = p.getBoolean(K_FLIP_HINT, true)
         flipHintInset = p.getInt(K_HINT_INSET, 3).coerceIn(0, 20)
@@ -253,6 +262,11 @@ object UiPrefs {
     fun setThumbBarShown(ctx: Context, shown: Boolean) {
         thumbBarShown = shown
         edit(ctx).putBoolean(K_THUMB_BAR, shown).apply()
+    }
+
+    fun setCenterZoom(ctx: Context, on: Boolean) {
+        centerZoom = on
+        edit(ctx).putBoolean(K_CENTER_ZOOM, on).apply()
     }
 
     fun setFlipHint(ctx: Context, on: Boolean) {

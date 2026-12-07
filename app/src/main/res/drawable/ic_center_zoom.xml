@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 外框：屏幕 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4,4 L20,4 L20,20 L4,20 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.6" />
+
+    <!-- 中间那块：放大后居中显示的内容 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9,9 L15,9 L15,15 L9,15 Z" />
+
+    <!-- 四角向中心收：只往中间缩 -->
+    <path
+        android:pathData="M4,4 L8,8 M20,4 L16,8 M4,20 L8,16 M20,20 L16,16"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+</vector>

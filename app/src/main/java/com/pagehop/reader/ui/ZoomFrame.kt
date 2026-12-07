@@ -7,6 +7,7 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * 给阅读区套一层缩放：双指捏合放大、放大后拖动平移。
@@ -41,8 +42,19 @@ class ZoomFrame @JvmOverloads constructor(
     var scale: Float = 1f
         private set
 
+    /**
+     * 居中放大模式：只能以屏幕中心为锚点缩放，且只允许上下滑动（不允许左右平移）。
+     * 适合"放大字号顺着读"，不用担心左右滑丢位置。
+     */
+    var centerZoomOnly: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            applyTransform()
+        }
+
+    /** 横向平移量；纵向不再用平移实现，改成滚动列表（见 panBy） */
     private var tx = 0f
-    private var ty = 0f
 
     private var handling = false
     private var zooming = false
@@ -220,7 +232,6 @@ class ZoomFrame @JvmOverloads constructor(
                 if (scale > 1.001f && scale < PAN_MIN_SCALE) {
                     scale = 1f
                     tx = 0f
-                    ty = 0f
                     applyTransform()
                     onScaleChanged?.invoke(scale)
                 }
@@ -278,23 +289,44 @@ class ZoomFrame @JvmOverloads constructor(
         val clamped = target.coerceIn(minScale, maxScale)
         if (abs(clamped - scale) < 0.001f) return
 
-        val ratio = clamped / scale
-        tx = fx - (fx - tx) * ratio
-        ty = fy - (fy - ty) * ratio
-        scale = clamped
-        if (scale <= 1.001f) {
-            tx = 0f
-            ty = 0f
+        val old = scale
+        // 居中模式：锚点固定在视图中心，手指捏在哪儿都一样
+        val ax = if (centerZoomOnly) width / 2f else fx
+        val ay = if (centerZoomOnly) height / 2f else fy
+
+        // 纵向不是平移，而是靠滚动列表补偿：
+        // 缩放前手指下的那个"文档点"位置 = scrollY + ay/scale，
+        // 缩放后要保持不变，就得把 scrollY 加上 ay/old - ay/new。
+        child?.let { c ->
+            if (old > 0.001f && clamped > 0.001f) {
+                val delta = ay / old - ay / clamped
+                if (abs(delta) >= 1f) c.scrollBy(0, delta.roundToInt())
+            }
         }
+
+        val ratio = clamped / old
+        tx = ax - (ax - tx) * ratio
+        scale = clamped
+        if (scale <= 1.001f) tx = 0f
         applyTransform()
         onScaleChanged?.invoke(scale)
     }
 
+    /**
+     * 平移。横向仍然用 translationX（页宽 = 屏宽，必须能左右挪）；
+     * **纵向改成滚动列表**——之前纵向也是 translation，能看到的永远只有放大前那一屏，
+     * 滚不到整本书的其他地方。
+     */
     private fun panBy(dx: Float, dy: Float) {
         if (scale <= 1.001f) return
-        tx += dx
-        ty += dy
-        applyTransform()
+        val c = child ?: return
+        if (!centerZoomOnly) {
+            tx += dx
+            applyTransform()
+        }
+        // 列表整体被放大了 scale 倍：挪 1px 的 view 坐标 = 屏幕上 scale px
+        val s = (dy / scale).roundToInt()
+        if (s != 0) c.scrollBy(0, -s)
     }
 
     private companion object {
@@ -318,19 +350,22 @@ class ZoomFrame @JvmOverloads constructor(
         c.scaleY = scale
 
         val cw = c.width * scale
-        val ch = c.height * scale
-        tx = if (cw <= width) 0f else tx.coerceIn(width - cw, 0f)
-        ty = if (ch <= height) 0f else ty.coerceIn(height - ch, 0f)
+        tx = when {
+            cw <= width -> 0f
+            // 居中模式：左右居中不动，只留下上下滑动
+            centerZoomOnly -> (width - cw) / 2f
+            else -> tx.coerceIn(width - cw, 0f)
+        }
 
         c.translationX = tx
-        c.translationY = ty
+        // 纵向靠滚动列表实现，child 永远不做纵向平移
+        c.translationY = 0f
     }
 
     /** 复位到 1x */
     fun resetZoom() {
         scale = 1f
         tx = 0f
-        ty = 0f
         handling = false
         zooming = false
         span0 = 0f
