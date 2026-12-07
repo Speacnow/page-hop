@@ -44,12 +44,6 @@ class ZoomFrame @JvmOverloads constructor(
     /** 手势结束，可以按新比例重新渲染 */
     var onScaleSettled: ((Float) -> Unit)? = null
 
-    /** 未放大时从左侧往右滑：交给 Activity 拉出目录 */
-    var onSwipeToOpen: (() -> Unit)? = null
-    private var swipeDownX = 0f
-    private var swipeDownY = 0f
-    private var swipeFired = false
-
     var scale: Float = 1f
         private set
 
@@ -119,22 +113,6 @@ class ZoomFrame @JvmOverloads constructor(
                 span0 = 0f
                 lastX = e.x
                 lastY = e.y
-                swipeDownX = e.x
-                swipeDownY = e.y
-                swipeFired = false
-            }
-
-            MotionEvent.ACTION_MOVE -> {
-                if (!swipeFired && scale <= 1.05f && e.pointerCount == 1) {
-                    val dx = e.x - swipeDownX
-                    val dy = e.y - swipeDownY
-                    val threshold = 80f * resources.displayMetrics.density
-                    // 从左 1/4 屏内开始，明显是横向拖动
-                    if (swipeDownX < width * 0.25f && dx > threshold && dx > kotlin.math.abs(dy) * 1.5f) {
-                        swipeFired = true
-                        onSwipeToOpen?.invoke()
-                    }
-                }
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {

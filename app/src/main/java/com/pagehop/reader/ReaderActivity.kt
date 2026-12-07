@@ -198,29 +198,23 @@ class ReaderActivity : AppCompatActivity() {
         b.btnMore.setOnClickListener { showMoreMenu() }
         // 点页码直接输入跳转
         b.btnToc.setOnClickListener { showTocPanel() }
-        // 未放大时，从屏幕左侧 1/4 往右滑也能拉出目录（避开了系统返回手势的边缘区）
-        b.zoomFrame.onSwipeToOpen = { if (tocView == null) showTocPanel() }
-        // 左边缘往右滑 = 拉出目录（未放大时才生效，放大后左滑应该是平移）
+        // 左边缘那条 22dp 只在全屏时用来接"快捷角"的点击；不再做"左滑拉目录"
+        // （那个手势和横向翻页/系统返回手势打架，v0.11.48 去掉）
         var edgeDownX = 0f
         var edgeDownY = 0f
         var edgeSwiped = false
         b.tocEdge.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // 工具栏展开时不吃触摸：左边缘也要能正常起手滑动/翻页
+                    if (barsVisible) return@setOnTouchListener false
                     edgeDownX = e.rawX
                     edgeDownY = e.rawY
                     edgeSwiped = false
                     true
                 }
 
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - edgeDownX
-                    if (!edgeSwiped && b.zoomFrame.scale <= 1.05f && dx > 60 * resources.displayMetrics.density) {
-                        edgeSwiped = true
-                        showTocPanel()
-                    }
-                    true
-                }
+                MotionEvent.ACTION_MOVE -> true
 
                 // 左边缘那条 22dp 会把触摸整个吃掉，左上角的缩略图快捷角得在这里补一手
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -712,8 +706,11 @@ class ReaderActivity : AppCompatActivity() {
      * 收起时必须把 padding 清零，否则"全屏阅读"会在上下各留一条空白。
      */
     private fun applyPagePadding() {
-        val top = if (barsVisible) topBarH else 0
-        val bottom = if (barsVisible) bottomBarH else 0
+        // 横向翻页时页面的位置是"整屏居中"，再让 padding 随工具栏变就会上下跳：
+        // 这两个模式下工具栏直接浮在页面上，不留边
+        val horizontal = UiPrefs.pageMode != UiPrefs.PAGE_MODE_VERTICAL
+        val top = if (barsVisible && !horizontal) topBarH else 0
+        val bottom = if (barsVisible && !horizontal) bottomBarH else 0
         if (b.pageList.paddingTop == top && b.pageList.paddingBottom == bottom) return
         b.pageList.setPadding(0, top, 0, bottom)
     }
@@ -1047,6 +1044,7 @@ class ReaderActivity : AppCompatActivity() {
         if (horizontal) b.zoomFrame.resetZoom()
 
         appliedPageMode = mode
+        applyPagePadding()
         if (keepPage) {
             // 换 LayoutManager + 重绑会让列表先滚回第 0 项：这段时间的滚动事件全部忽略，
             // 否则"当前页"会被改写成 1（页码显示成 2 / 30 就是这个原因）
