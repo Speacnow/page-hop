@@ -39,6 +39,8 @@ class PageAdapter(
     private val onHighlightClicked: (Highlight) -> Unit,
     private val onStrokeClicked: (InkStroke) -> Unit,
     private val onCropFound: (Int, CropRect) -> Unit,
+    /** 开书时就已知的"整本正文框"（从上次缓存的 pageCrops 里取一页当种子），用于横向翻页 */
+    initialContent: CropRect? = null,
 ) : RecyclerView.Adapter<PageAdapter.VH>() {
 
     var annotationColor: Int = 0xFF2196F3.toInt()
@@ -79,7 +81,7 @@ class PageAdapter(
         }
 
     /** 整本书的正文框估计：先用它排版，避免每页高度在检测前后跳变 */
-    private var bookContent: CropRect? = null
+    private var bookContent: CropRect? = initialContent
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -122,8 +124,13 @@ class PageAdapter(
         pv.penColor = annotationColor
         pv.penWidthDp = annotationWidthDp
 
-        val perPage = state.pageCrops[position]
-        val analyze = state.cropEnabled && state.manualCrop == null && perPage == null
+        // 横向翻页（左右滑动 / 单页）**整本共用一个裁边框**：
+        // 一页一个框的话，每翻到新页都要等"这一页的检测结果"才定尺寸，
+        // 表现就是页面先按原尺寸铺出来、检测完再缩一下——也就是"闪一下"。
+        val perPage = if (fitPages) null else state.pageCrops[position]
+        // 只有还不知道整本正文框时才检测；已经知道了就不再逐页细化（逐页细化 = 逐页变尺寸）
+        val analyze = state.cropEnabled && state.manualCrop == null && perPage == null &&
+            (!fitPages || bookContent == null)
         val hint: CropRect? = when {
             !state.cropEnabled -> CropRect.FULL
             state.manualCrop != null -> state.manualCrop
@@ -219,6 +226,11 @@ class PageAdapter(
         state.manualCrop?.let { return it }
         val content = state.pageCrops[page] ?: bookContent ?: return null
         return CropMath.expand(content, state.cropPad)
+    }
+
+    /** 开书/切模式时补一个"整本正文框"种子（不触发重绑，调用方自己 notify） */
+    fun seedContent(c: CropRect) {
+        if (bookContent == null) bookContent = c
     }
 
     fun refresh() {

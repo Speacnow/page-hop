@@ -415,6 +415,7 @@ class ReaderActivity : AppCompatActivity() {
                 state.pageCrops[page] = crop
                 schedulePersist()
             },
+            initialContent = seedContentFor(currentPage),
         )
         adapter.annotationWidthDp = UiPrefs.penWidthDp
         // 滑动时用低分辨率占位：约 55% 屏宽，渲染量只有全分辨率的 1/3
@@ -1004,6 +1005,20 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /** 把"界面配色"应用到顶栏/底栏（图标、文字、滑条一起跟着变） */
+    /**
+     * 给横向翻页准备一个"整本正文框"：
+     * 优先用当前页已缓存的检测结果；没有就现场测一次（低分辨率，几十毫秒）。
+     * 不这么做的话，横向模式第一页会先按整页铺开、检测完再缩一下——就是用户说的"闪一下"。
+     */
+    private fun seedContentFor(page: Int): CropRect? {
+        if (!state.cropEnabled || state.manualCrop != null) return null
+        if (UiPrefs.pageMode == UiPrefs.PAGE_MODE_VERTICAL) return null
+        state.pageCrops[page]?.let { return it }
+        return runCatching {
+            kotlinx.coroutines.runBlocking { RenderEngine.detectContent(doc, page) }
+        }.getOrNull()
+    }
+
     /** 当前已经生效的翻页方式（null = 还没应用过） */
     private var appliedPageMode: Int? = null
     private var snapHelper: androidx.recyclerview.widget.SnapHelper? = null
@@ -1026,6 +1041,8 @@ class ReaderActivity : AppCompatActivity() {
             LinearLayoutManager(this)
         }
         b.pageList.layoutManager = lm
+
+        if (horizontal) seedContentFor(page)?.let { adapter.seedContent(it) }
 
         // 换 LayoutManager 之后重新绑一次：格子尺寸/是否铺满视口都变了
         adapter.fitPages = horizontal

@@ -113,6 +113,14 @@ object RenderEngine {
     private fun cacheKey(docId: String, page: Int, bucket: Int, pad: Float): String =
         "$docId#$page#$bucket#${(pad * 1000).toInt()}"
 
+    /**
+     * 只做"正文框检测"（低分辨率渲染），不产出整页位图。
+     * 横向翻页开书时用它先测一页，给整本书定一个统一的裁边框。
+     */
+    suspend fun detectContent(doc: PdfDoc, page: Int): CropRect? = withContext(dispatcher) {
+        runCatching { analyzeCrop(doc, page) }.getOrNull()
+    }
+
     suspend fun thumb(doc: PdfDoc, docId: String, page: Int, width: Int): Bitmap? =
         withContext(dispatcher) {
             val key = "$docId#$page#t$width"
