@@ -11,8 +11,8 @@ android {
         applicationId = "com.pagehop.reader"
         minSdk = 26
         targetSdk = 34
-        versionCode = 128
-        versionName = "0.11.45"
+        versionCode = 129
+        versionName = "0.11.46"
 
         ndk {
             // arm64-v8a：真机（iQOO Z10 Turbo）

@@ -174,9 +174,14 @@ class ZoomFrame @JvmOverloads constructor(
                 if (e.pointerCount >= 2) {
                     handling = handleTwoFingerMove(e)
                 } else if (!zooming && scale > PAN_MIN_SCALE && e.pointerCount == 1) {
-                    // 真正放大之后单指拖动 = 平移；
-                    // 只是"略微放大"时不要抢单指，否则页面滚不动
-                    if (abs(e.x - lastX) > slop || abs(e.y - lastY) > slop) handling = true
+                    // 放大之后：只有"横向为主"的拖动才由本容器接管（平移页面）。
+                    // 纵向一律放给 RecyclerView 原生滚动——它带惯性、跟手，
+                    // 自己 scrollBy 一帧一帧挪是没有惯性的，手感就是"堵"。
+                    val dx = abs(e.x - lastX)
+                    val dy = abs(e.y - lastY)
+                    if (dx > slop || dy > slop) {
+                        handling = !centerZoomOnly && dx > dy * 1.2f
+                    }
                 }
                 return handling
             }
@@ -214,7 +219,8 @@ class ZoomFrame @JvmOverloads constructor(
                 if (e.pointerCount >= 2) {
                     handleTwoFingerMove(e)
                 } else if (e.pointerCount == 1) {
-                    panBy(e.x - lastX, e.y - lastY)
+                    // 单指只做横向平移；纵向交给列表原生滚动（见 onInterceptTouchEvent）
+                    panHorizontal(e.x - lastX)
                     lastX = e.x
                     lastY = e.y
                 }
@@ -310,6 +316,14 @@ class ZoomFrame @JvmOverloads constructor(
         if (scale <= 1.001f) tx = 0f
         applyTransform()
         onScaleChanged?.invoke(scale)
+    }
+
+    /** 单指横向平移（纵向不在这里处理：列表自己滚，带惯性） */
+    private fun panHorizontal(dx: Float) {
+        if (scale <= 1.001f || centerZoomOnly) return
+        if (child == null) return
+        tx += dx
+        applyTransform()
     }
 
     /**
