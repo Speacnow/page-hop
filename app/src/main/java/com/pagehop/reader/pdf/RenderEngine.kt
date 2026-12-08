@@ -52,7 +52,11 @@ object RenderEngine {
      * 载入一页。
      *
      * @param cropHint 已知的显示裁剪框；null 表示未知
-     * @param analyze 是否需要在低分辨率下检测正文框
+     * @param analyze 是否先单独渲染一张低分辨率图来检测正文框（能得到更清晰的正片，
+     *                因为可以按检测出的框反推渲染宽度）；代价是多渲染一次
+     * @param analyzeInline 直接从这次渲染的位图上检测正文框 —— 只渲染一次。
+     *                给"滑动中的占位图"用：那时页面本来就要渲染一次，再单独测一遍
+     *                等于让渲染线程的活翻倍，快速滑动就卡了
      * @param pad 留白比例（页面尺寸的百分比）
      */
     suspend fun loadPage(
@@ -63,6 +67,7 @@ object RenderEngine {
         cropHint: CropRect?,
         analyze: Boolean,
         pad: Float,
+        analyzeInline: Boolean = false,
     ): RenderedPage? {
         // 先在调用线程同步查一次缓存：命中就直接返回，**不排队**。
         // 渲染线程只有一条，正在渲染一页要 40~130ms；之前连缓存命中都要排进那条队列，
@@ -102,8 +107,17 @@ object RenderEngine {
                 val bmp = cache.get(key) ?: doc.render(page, bucket)?.also { cache.put(key, it) }
                     ?: return@withContext null
 
-                val aspect = (bmp.height.toFloat() / bmp.width.toFloat()) * (c.h / c.w)
-                RenderedPage(bmp, display, content, aspect)
+                var shown = c
+                if (analyzeInline) {
+                    val found = detectFromBitmap(bmp)
+                    if (found != null) {
+                        content = found
+                        shown = CropMath.expand(found, pad)
+                    }
+                }
+
+                val aspect = (bmp.height.toFloat() / bmp.width.toFloat()) * (shown.h / shown.w)
+                RenderedPage(bmp, shown, content, aspect)
             } catch (e: Throwable) {
                 null
             }
@@ -134,6 +148,25 @@ object RenderEngine {
             out[i] = try { doc.pageAspect(i) } catch (e: Exception) { 1.4142f }
         }
         out
+    }
+
+    /**
+     * 就着已经渲染好的位图检测正文框。
+     * 像素缓冲复用（渲染只有这一条线程）：滑动时每页都要检测，
+     * 每页新开一个几百 KB~1.6MB 的 IntArray 会把 GC 压上来，表现就是滑动发涩。
+     */
+    private var scratchPixels = IntArray(0)
+
+    private fun detectFromBitmap(bmp: Bitmap): CropRect? {
+        val w = bmp.width
+        val h = bmp.height
+        if (w < 16 || h < 16) return null
+        val need = w * h
+        if (scratchPixels.size < need) scratchPixels = IntArray(need)
+        return runCatching {
+            bmp.getPixels(scratchPixels, 0, w, 0, 0, w, h)
+            CropDetector.detect(scratchPixels, w, h)
+        }.getOrNull()
     }
 
     /** 低分辨率检测正文框；失败返回 null（表示这本页不裁） */

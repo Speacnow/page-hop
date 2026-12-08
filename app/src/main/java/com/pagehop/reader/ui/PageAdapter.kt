@@ -198,11 +198,13 @@ class PageAdapter(
             // 这一页的正文框还不知道：**先测出来再画**。
             // 之前的做法是先用"整本种子框"排版、画出来，等检测结果回来再缩一下——
             // 用户看到的就是"滑到这一页，它闪动一下才裁好"。
+            val cropUnknown = !fitPages && state.cropEnabled && state.manualCrop == null &&
+                perPage == null
             var hintNow = hint
             var analyzeNow = analyze
-            if (!fitPages && state.cropEnabled && state.manualCrop == null &&
-                perPage == null
-            ) {
+            if (cropUnknown && !quick) {
+                // 非快速路径（开书 / 跳页 / 停手升级）：先单独测一次。
+                // 检测出框之后能按"裁好的宽度"反推渲染分辨率，出图更清晰。
                 val found = RenderEngine.detectContent(doc, position)
                 if (found != null && isActive && pv.pageIndex == position) {
                     onCropFound(position, found)
@@ -216,6 +218,8 @@ class PageAdapter(
             if (quick) {
                 // 扫页/快速滑动中：只渲染一张低分辨率的占位图就收工。这里如果继续排全分辨率
                 // 渲染，队列会被一帧一换的整页渲染堵死，反而什么都看不到（纯白）。
+                // 还不知道框时**就着这张位图检测**（analyzeInline）：省掉一次单独的检测渲染，
+                // 否则滑动时渲染线程的活直接翻倍，就是"快速滑动变卡"。
                 val fast = RenderEngine.loadPage(
                     doc = doc,
                     docId = docId,
@@ -224,11 +228,19 @@ class PageAdapter(
                     cropHint = hintNow,
                     analyze = false,
                     pad = state.cropPad,
+                    analyzeInline = cropUnknown,
                 )
                 if (fast != null && pv.pageIndex == position) {
-                    // 这里**不写 pv.aspect**：低分辨率位图的高宽比有取整误差，
-                    // 写回去会每来一张就 requestLayout 一次（整表重排 → 滑动时一卡一卡）。
-                    // 排版用的比例在绑定时已经按 PDF 原始尺寸算好了。
+                    if (cropUnknown && fast.content != null) {
+                        onCropFound(position, fast.content)
+                        pv.aspect = PageMetrics.displayAspect(
+                            aspects().getOrNull(position) ?: 0f,
+                            fast.crop ?: CropRect.FULL,
+                        )
+                    }
+                    // 这里**不按位图比例写 pv.aspect**：低分辨率位图的高宽比有取整误差，
+                    // 每来一张就 requestLayout 一次（整表重排 → 滑动时一卡一卡）。
+                    // 页高只按上面的"正文框比例"算。
                     setSrc(pv, position, fast.crop ?: CropRect.FULL)
                     pv.bitmap = fast.bitmap
                 }
@@ -348,7 +360,10 @@ class PageAdapter(
                 }
                 val from = currentPos()
                 var target = -1
-                for (d in 1 until 8) {
+                // 只测 +3 以后的页：近处这几页马上要绑定，由绑定时的检测负责，
+                // 两边同时测同一页会得到略有差异的两个框（540px vs 360px），
+                // 表现出来就是"页面定下来之后又动了一下"
+                for (d in 3 until 9) {
                     val p = from + d
                     if (p in 0 until doc.pageCount && state.pageCrops[p] == null) {
                         target = p
