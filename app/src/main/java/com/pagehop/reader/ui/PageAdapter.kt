@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -87,6 +88,9 @@ class PageAdapter(
 
     /** 预渲染任务：滑动一开始就取消，别跟当前屏抢渲染线程 */
     private var prefetchJob: Job? = null
+
+    /** 提前测"接下来几页"正文框的任务（见 [lookaheadCrops]） */
+    private var cropJob: Job? = null
 
     /** 已释放（文档已 close）：之后任何碰 doc 的调用都要直接返回 */
     @Volatile
@@ -280,15 +284,50 @@ class PageAdapter(
         }
     }
 
+    /**
+     * 提前把 [from] 附近这几页的正文框测出来写进 `state.pageCrops`。
+     *
+     * 为什么需要：绑定一页时如果还不知道它的正文框，就只能按整页排版，
+     * 于是画面先带着白边铺出来，等检测完再缩一下 —— 用户看到的就是
+     * "划到哪儿才开始裁哪儿，还要等一两秒"。停手后（或读完当前页时）
+     * 先把后面几页测好，滑过去时绑定那一刻就是裁好的比例和位置。
+     */
+    fun lookaheadCrops(from: Int, forward: Int = 6, backward: Int = 1) {
+        if (isReleased) return
+        // 横向翻页整本共用一个框，逐页检测没有意义，只会白占渲染线程
+        if (fitPages) return
+        if (!state.cropEnabled || state.manualCrop != null) return
+        cropJob?.cancel()
+        cropJob = scope.launch {
+            for (i in 0 until forward + backward) {
+                val page = if (i < forward) from + i else from - (i - forward + 1)
+                if (page !in 0 until doc.pageCount) continue
+                if (state.pageCrops[page] != null) continue
+                val crop = RenderEngine.detectContent(doc, page) ?: continue
+                if (isReleased || !isActive) return@launch
+                onCropFound(page, crop)
+            }
+        }
+    }
+
+    fun cancelLookahead() {
+        cropJob?.cancel()
+        cropJob = null
+    }
+
     fun cancelPrefetch() {
         prefetchJob?.cancel()
         prefetchJob = null
+        // 提前测裁边也一起停：渲染线程只有一条，先保证当前屏
+        cancelLookahead()
     }
 
     fun release() {
         isReleased = true
         prefetchJob?.cancel()
         prefetchJob = null
+        cropJob?.cancel()
+        cropJob = null
         scope.cancel()
     }
 

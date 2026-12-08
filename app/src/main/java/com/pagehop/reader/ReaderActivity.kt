@@ -422,6 +422,8 @@ class ReaderActivity : AppCompatActivity() {
         adapter.quickWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt().coerceAtLeast(360)
         b.pageList.adapter = adapter
         applyPageMode(keepPage = false)
+        // 开书后先把当前位置往后的几页正文框测出来（不阻塞首屏）
+        main.postDelayed(cropLookahead, 600)
 
         b.pageList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
@@ -433,9 +435,14 @@ class ReaderActivity : AppCompatActivity() {
                     main.postDelayed(upgradePagesAfterScroll, 1000)
                     main.removeCallbacks(prefetchNextPage)
                     main.postDelayed(prefetchNextPage, 2000)
+                    // 比升级更早：先把当前页和后面几页的正文框测掉（每页几十毫秒），
+                    // 下一屏滑进来时绑定那一刻就是裁好的，不会先露出白边
+                    main.removeCallbacks(cropLookahead)
+                    main.postDelayed(cropLookahead, 220)
                 } else {
                     main.removeCallbacks(upgradePagesAfterScroll)
                     main.removeCallbacks(prefetchNextPage)
+                    main.removeCallbacks(cropLookahead)
                     // 一开始滑就丢掉预渲染任务：渲染线程只有一条，先保证当前屏
                     adapter.cancelPrefetch()
                     // 拖动/惯性滑动中只渲染低分辨率占位图，滑动本身就不会被大位图卡住
@@ -600,8 +607,18 @@ class ReaderActivity : AppCompatActivity() {
         if (!aliveForDeferredWork() || draggingSeek) return@Runnable
         if (adapter.quick) {
             adapter.quick = false
-            adapter.refreshPage(currentPage)
+            // 可见的每一页都要升级，不能只刷当前页 —— 否则旁边那半页一直是低清占位图
+            rebindVisiblePages()
         }
+    }
+
+    /**
+     * 停手后（或读完当前页时）先把后面几页的正文框测出来。
+     * 每页约 20~40ms，比人翻页快得多；滑到那一页时裁边框已经知道了。
+     */
+    private val cropLookahead = Runnable {
+        if (!aliveForDeferredWork() || draggingSeek) return@Runnable
+        adapter.lookaheadCrops(currentPage, forward = 6, backward = 1)
     }
 
     /**
@@ -900,6 +917,7 @@ class ReaderActivity : AppCompatActivity() {
         // 那时 doc 已经 close，会抛 Already closed
         main.removeCallbacks(upgradePagesAfterScroll)
         main.removeCallbacks(prefetchNextPage)
+        main.removeCallbacks(cropLookahead)
         cancelPendingJump()
         if (::adapter.isInitialized) adapter.release()
         // onCreate 提前 finish 的路径（没有 uri、打不开文件）也会走到这里，
@@ -1023,17 +1041,26 @@ class ReaderActivity : AppCompatActivity() {
 
     /** 把"界面配色"应用到顶栏/底栏（图标、文字、滑条一起跟着变） */
     /**
-     * 给横向翻页准备一个"整本正文框"：
+     * 给整本书准备一个"整本正文框"：
      * 优先用当前页已缓存的检测结果；没有就现场测一次（低分辨率，几十毫秒）。
-     * 不这么做的话，横向模式第一页会先按整页铺开、检测完再缩一下——就是用户说的"闪一下"。
+     * 纵向连续滚动同样需要它 —— 否则每页在绑定那一刻都还不知道正文框，
+     * 只能按整页（带白边）排版，等检测回来再缩一下，就是
+     * "划到哪儿才开始裁哪儿、还要等一两秒"。
      */
+    private var seedCache: Pair<Int, CropRect>? = null
+
     private fun seedContentFor(page: Int): CropRect? {
         if (!state.cropEnabled || state.manualCrop != null) return null
-        if (UiPrefs.pageMode == UiPrefs.PAGE_MODE_VERTICAL) return null
-        state.pageCrops[page]?.let { return it }
-        return runCatching {
+        seedCache?.let { if (it.first == page) return it.second }
+        state.pageCrops[page]?.let {
+            seedCache = page to it
+            return it
+        }
+        val c = runCatching {
             kotlinx.coroutines.runBlocking { RenderEngine.detectContent(doc, page) }
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        seedCache = page to c
+        return c
     }
 
     /** 当前已经生效的翻页方式（null = 还没应用过） */
