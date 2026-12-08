@@ -404,6 +404,8 @@ class ReaderActivity : AppCompatActivity() {
                     toggleBars()
                 }
             },
+            // 双击：放大状态下先复位（横向翻页放大后单指全给了平移，得有个出口），
+            // 没放大时才开关工具栏
             onDoubleTapPage = { toggleBars() },
             onStrokeAdded = { s ->
                 state.strokes.add(s)
@@ -1087,9 +1089,12 @@ class ReaderActivity : AppCompatActivity() {
             null
         }
 
-        // 横向翻页时关掉捏合缩放：左右拖动要留给翻页（缩放会和翻页抢同一个手势）；
-        // "居中放大"是给缩放用的，横向模式下用不上，先藏起来免得点了没反应
-        b.zoomFrame.zoomEnabled = !horizontal
+        // 三种模式都支持捏合缩放。差别在"放大后怎么挪"：
+        // 纵向连续模式纵向靠列表原生滚动，横向翻页模式列表只有一屏高，
+        // 纵向也得靠 translationY 平移，否则放大后上下只能看到原来那一屏。
+        b.zoomFrame.zoomEnabled = true
+        b.zoomFrame.panVerticalByTranslation = horizontal
+        // "居中放大"是给连续阅读用的（锁定中心、只能上下挪），横向翻页用不上
         b.btnCenterZoom.visibility = if (horizontal) View.GONE else View.VISIBLE
         if (horizontal) b.zoomFrame.resetZoom()
 
@@ -3054,6 +3059,8 @@ class ReaderActivity : AppCompatActivity() {
         val view = b.pageList
         // 横向翻页（左右滑动 / 单页）：按"一屏宽"翻，不是按高度
         if (UiPrefs.pageMode != UiPrefs.PAGE_MODE_VERTICAL) {
+            // 放大状态下翻页：先把缩放归位，否则新页会带着旧的平移量出现
+            if (b.zoomFrame.scale > 1.001f) b.zoomFrame.resetZoom()
             val w = (view.width - view.paddingLeft - view.paddingRight).coerceAtLeast(1)
             val overlapH = UiPrefs.volumeOverlap.coerceIn(0, 40) / 100f
             // 单页翻页时重叠没有意义：一页就是一屏
@@ -3137,6 +3144,12 @@ class ReaderActivity : AppCompatActivity() {
     private fun handleZoneTap(x: Float, y: Float) {
         val w = resources.displayMetrics.widthPixels.toFloat()
         val h = resources.displayMetrics.heightPixels.toFloat()
+        // 放大状态下的点击一律只开关工具栏：这时候用户是在挪着看局部，
+        // 点一下右半边就翻页会直接跳走
+        if (b.zoomFrame.scale > 1.001f) {
+            toggleBars()
+            return
+        }
         // 横向翻页：只有左右翻页，中间那一半还是开关工具栏
         if (UiPrefs.pageMode != UiPrefs.PAGE_MODE_VERTICAL) {
             val fx = x / w
@@ -3286,6 +3299,10 @@ class ReaderActivity : AppCompatActivity() {
         // 但最近跳转列表不动 —— 列表只装跳转的两端。跳转目标页、拖进度条途中的
         // 中间页更不能算"读到这里"，锚点要留在起跳页。
         if (!jumping && !draggingSeek) history.moveTo(p)
+        // 横向翻页换页时把缩放归位：否则新的一页会带着上一页的放大和平移量出来
+        if (UiPrefs.pageMode != UiPrefs.PAGE_MODE_VERTICAL && b.zoomFrame.scale > 1.001f) {
+            b.zoomFrame.resetZoom()
+        }
         updateIndicator()
     }
 

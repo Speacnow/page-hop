@@ -15,7 +15,7 @@ import android.view.View
  * 走的是和真手指完全相同的分发链路。
  *
  * 用法：`am start -n com.pagehop.reader/.ReaderActivity -d <uri> --es probe "命令;命令..."`
- * 命令：`pinch:起始间距:结束间距` / `drag:纵向位移` / `pen`（开关批注）/ `log`
+ * 命令：`pinch:起始间距:结束间距` / `drag:纵向位移` / `dbltap` / `pen`（开关批注）/ `log`
  */
 object GestureProbe {
 
@@ -86,6 +86,14 @@ object GestureProbe {
                 after()
             }
 
+            cmd == "dbltap" -> {
+                Log.d(TAG, "dbltap")
+                doubleTap(target) {
+                    Log.d(TAG, "dbltap done ${log()}")
+                    after()
+                }
+            }
+
             else -> {
                 Log.d(TAG, "unknown cmd ${cmd}")
                 after()
@@ -149,6 +157,19 @@ object GestureProbe {
             }
         }
         handler.postDelayed(step, STEP_MS)
+    }
+
+    /** 双击（两根手指不行的话，adb 的 `input tap` 两次间隔太长，双击识别不到） */
+    fun doubleTap(target: View, onDone: () -> Unit) {
+        val x = target.width / 2f
+        val y = target.height * 0.5f
+        fun tapOnce() {
+            target.dispatchTouchEvent(one(MotionEvent.ACTION_DOWN, x, y))
+            handler.postDelayed({ target.dispatchTouchEvent(one(MotionEvent.ACTION_UP, x, y)) }, 40L)
+        }
+        tapOnce()
+        handler.postDelayed({ tapOnce() }, 150L)
+        handler.postDelayed(onDone, 450L)
     }
 
     /** 单指从中心纵向拖 dy */
