@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -40,6 +41,8 @@ class PageAdapter(
     private val onHighlightClicked: (Highlight) -> Unit,
     private val onStrokeClicked: (InkStroke) -> Unit,
     private val onCropFound: (Int, CropRect) -> Unit,
+    /** 当前读到第几页（用来决定"提前测哪几页"） */
+    private val currentPos: () -> Int = { 0 },
     /** 开书时就已知的"整本正文框"（从上次缓存的 pageCrops 里取一页当种子），用于横向翻页 */
     initialContent: CropRect? = null,
 ) : RecyclerView.Adapter<PageAdapter.VH>() {
@@ -89,9 +92,6 @@ class PageAdapter(
     /** 预渲染任务：滑动一开始就取消，别跟当前屏抢渲染线程 */
     private var prefetchJob: Job? = null
 
-    /** 提前测"接下来几页"正文框的任务（见 [lookaheadCrops]） */
-    private var cropJob: Job? = null
-
     /** 已释放（文档已 close）：之后任何碰 doc 的调用都要直接返回 */
     @Volatile
     var isReleased: Boolean = false
@@ -99,6 +99,23 @@ class PageAdapter(
 
     class VH(val page: PageView) : RecyclerView.ViewHolder(page) {
         var job: Job? = null
+    }
+
+    /**
+     * 位图已经画在屏幕上、之后又换了裁边框的次数。
+     * **正常应该是 0**：一旦不为 0，用户就会看到"页面闪一下才裁好"。
+     * 调试时用 `adb logcat | grep cropFlip` 观察。
+     */
+    private fun countCropFlip(page: Int, old: CropRect, new: CropRect) {
+        if (old == new) return
+        cropFlips++
+        android.util.Log.i("PageHop", "cropFlip p=$page ${old.l},${old.t},${old.w},${old.h} -> ${new.l},${new.t},${new.w},${new.h}")
+    }
+
+    /** 换这一页的裁剪框：位图已经显示着的时候换 = 用户看得见的一次"闪" */
+    private fun setSrc(pv: PageView, page: Int, crop: CropRect) {
+        if (pv.bitmap != null && pv.pageIndex == page) countCropFlip(page, pv.src, crop)
+        pv.src = crop
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -147,7 +164,7 @@ class PageAdapter(
             bookContent != null -> CropMath.expand(bookContent!!, state.cropPad)
             else -> null
         }
-        pv.src = hint ?: CropRect.FULL
+        setSrc(pv, position, hint ?: CropRect.FULL)
 
         // 页面高度要用"裁边之后"的比例算。
         // 如果拿 PDF 原始页比例（未裁边），每重绑一次页高就变约 10%，
@@ -178,6 +195,24 @@ class PageAdapter(
 
         holder.job?.cancel()
         holder.job = scope.launch {
+            // 这一页的正文框还不知道：**先测出来再画**。
+            // 之前的做法是先用"整本种子框"排版、画出来，等检测结果回来再缩一下——
+            // 用户看到的就是"滑到这一页，它闪动一下才裁好"。
+            var hintNow = hint
+            var analyzeNow = analyze
+            if (!fitPages && state.cropEnabled && state.manualCrop == null &&
+                perPage == null
+            ) {
+                val found = RenderEngine.detectContent(doc, position)
+                if (found != null && isActive && pv.pageIndex == position) {
+                    onCropFound(position, found)
+                    hintNow = CropMath.expand(found, state.cropPad)
+                    analyzeNow = false
+                    // 位图还没画上去，这时候改页高用户看不到"缩一下"，只会看到页面按最终尺寸出现
+                    pv.aspect = PageMetrics.displayAspect(aspects().getOrNull(position) ?: 0f, hintNow)
+                    setSrc(pv, position, hintNow)
+                }
+            }
             if (quick) {
                 // 扫页/快速滑动中：只渲染一张低分辨率的占位图就收工。这里如果继续排全分辨率
                 // 渲染，队列会被一帧一换的整页渲染堵死，反而什么都看不到（纯白）。
@@ -186,7 +221,7 @@ class PageAdapter(
                     docId = docId,
                     page = position,
                     screenWidth = quickWidth,
-                    cropHint = hint,
+                    cropHint = hintNow,
                     analyze = false,
                     pad = state.cropPad,
                 )
@@ -194,7 +229,7 @@ class PageAdapter(
                     // 这里**不写 pv.aspect**：低分辨率位图的高宽比有取整误差，
                     // 写回去会每来一张就 requestLayout 一次（整表重排 → 滑动时一卡一卡）。
                     // 排版用的比例在绑定时已经按 PDF 原始尺寸算好了。
-                    pv.src = fast.crop ?: CropRect.FULL
+                    setSrc(pv, position, fast.crop ?: CropRect.FULL)
                     pv.bitmap = fast.bitmap
                 }
                 return@launch
@@ -204,17 +239,17 @@ class PageAdapter(
                 docId = docId,
                 page = position,
                 screenWidth = (screenWidth() * renderScale).toInt(),
-                cropHint = hint,
-                analyze = analyze,
+                cropHint = hintNow,
+                analyze = analyzeNow,
                 pad = state.cropPad,
             )
             if (rendered != null && pv.pageIndex == position) {
-                if (analyze && rendered.content != null) {
+                if (analyzeNow && rendered.content != null) {
                     if (bookContent == null) bookContent = rendered.content
                     onCropFound(position, rendered.content)
                 }
                 pv.aspect = rendered.aspect
-                pv.src = rendered.crop ?: CropRect.FULL
+                setSrc(pv, position, rendered.crop ?: CropRect.FULL)
                 pv.bitmap = rendered.bitmap
             } else if (rendered == null && pv.pageIndex == position) {
                 pv.errorText = "第 ${position + 1} 页渲染失败"
@@ -285,49 +320,64 @@ class PageAdapter(
     }
 
     /**
-     * 提前把 [from] 附近这几页的正文框测出来写进 `state.pageCrops`。
+     * 后台把"接下来几页"的正文框提前测好（一直跑，不等停手）。
      *
-     * 为什么需要：绑定一页时如果还不知道它的正文框，就只能按整页排版，
-     * 于是画面先带着白边铺出来，等检测完再缩一下 —— 用户看到的就是
-     * "划到哪儿才开始裁哪儿，还要等一两秒"。停手后（或读完当前页时）
-     * 先把后面几页测好，滑过去时绑定那一刻就是裁好的比例和位置。
+     * 为什么必须提前：裁边框决定页高，绑定那一刻不知道框，就只能先用种子框排一遍，
+     * 等结果回来再改——页面在你眼前缩一下。想让每一页"出现即定格"，
+     * 唯一的办法是它进入屏幕之前框就已经在 `state.pageCrops` 里。
+     *
+     * 每页约 20~40ms，比人翻页快得多；每测一页让出 100ms，不和占位图抢渲染线程。
      */
-    fun lookaheadCrops(from: Int, forward: Int = 6, backward: Int = 1) {
-        if (isReleased) return
-        // 横向翻页整本共用一个框，逐页检测没有意义，只会白占渲染线程
-        if (fitPages) return
-        if (!state.cropEnabled || state.manualCrop != null) return
-        cropJob?.cancel()
-        cropJob = scope.launch {
-            for (i in 0 until forward + backward) {
-                val page = if (i < forward) from + i else from - (i - forward + 1)
-                if (page !in 0 until doc.pageCount) continue
-                if (state.pageCrops[page] != null) continue
-                val crop = RenderEngine.detectContent(doc, page) ?: continue
+    private var scanJob: Job? = null
+
+    /**
+     * 正在滑动：暂停提前扫描。
+     * 滑动中页面会在绑定后现场补测（一样看不到闪），所以这里让出渲染线程，
+     * 保证占位图先出来；停手后再把仓库补满。
+     */
+    @Volatile
+    var scanningPaused: Boolean = false
+
+    fun startCropScanner() {
+        if (isReleased || scanJob != null) return
+        scanJob = scope.launch {
+            while (isActive) {
+                if (scanningPaused || fitPages || !state.cropEnabled || state.manualCrop != null) {
+                    delay(250)
+                    continue
+                }
+                val from = currentPos()
+                var target = -1
+                for (d in 1 until 8) {
+                    val p = from + d
+                    if (p in 0 until doc.pageCount && state.pageCrops[p] == null) {
+                        target = p
+                        break
+                    }
+                }
+                if (target < 0) {
+                    delay(300)
+                    continue
+                }
+                val crop = RenderEngine.detectContent(doc, target) ?: continue
                 if (isReleased || !isActive) return@launch
-                onCropFound(page, crop)
+                onCropFound(target, crop)
+                delay(100)
             }
         }
-    }
-
-    fun cancelLookahead() {
-        cropJob?.cancel()
-        cropJob = null
     }
 
     fun cancelPrefetch() {
         prefetchJob?.cancel()
         prefetchJob = null
-        // 提前测裁边也一起停：渲染线程只有一条，先保证当前屏
-        cancelLookahead()
     }
 
     fun release() {
         isReleased = true
         prefetchJob?.cancel()
         prefetchJob = null
-        cropJob?.cancel()
-        cropJob = null
+        scanJob?.cancel()
+        scanJob = null
         scope.cancel()
     }
 
@@ -335,5 +385,9 @@ class PageAdapter(
         /** 调试计数：因重绑而清空位图的次数 */
         @JvmStatic
         var clearedBinds = 0
+
+        /** 调试计数：位图已经显示在屏幕上、之后又换了裁边框的次数（应该恒为 0） */
+        @JvmStatic
+        var cropFlips = 0
     }
 }

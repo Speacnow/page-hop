@@ -349,7 +349,8 @@ class ReaderActivity : AppCompatActivity() {
                         ?.findFirstVisibleItemPosition() ?: -1
                     "scale=${b.zoomFrame.scale} firstVisible=$first current=$currentPage pen=$penMode " +
                         "offset=${b.pageList.computeVerticalScrollOffset()} " +
-                        "whiteDraws=${PageView.whiteDraws} clearedBinds=${PageAdapter.clearedBinds}"
+                        "whiteDraws=${PageView.whiteDraws} clearedBinds=${PageAdapter.clearedBinds} " +
+                        "cropFlips=${PageAdapter.cropFlips}"
                 }
             }, 1500L)
         }
@@ -415,6 +416,7 @@ class ReaderActivity : AppCompatActivity() {
                 state.pageCrops[page] = crop
                 schedulePersist()
             },
+            currentPos = { currentPage },
             initialContent = seedContentFor(currentPage),
         )
         adapter.annotationWidthDp = UiPrefs.penWidthDp
@@ -422,29 +424,28 @@ class ReaderActivity : AppCompatActivity() {
         adapter.quickWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt().coerceAtLeast(360)
         b.pageList.adapter = adapter
         applyPageMode(keepPage = false)
-        // 开书后先把当前位置往后的几页正文框测出来（不阻塞首屏）
-        main.postDelayed(cropLookahead, 600)
+        // 后台提前测后面几页的正文框：滑到那一页时绑定那一刻就知道框，不会出现"先按种子排、再缩一下"
+        adapter.startCropScanner()
 
         b.pageList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
                 if (!::adapter.isInitialized) return
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    if (::adapter.isInitialized) adapter.scanningPaused = false
                     main.removeCallbacks(upgradePagesAfterScroll)
                     // 停够 1 秒才升级成清晰图：翻页间隙里塞一次全分辨率渲染（约 100ms），
                     // 下一页的占位图就要排队等它 —— 手感就是"每翻一页卡一下"
                     main.postDelayed(upgradePagesAfterScroll, 1000)
                     main.removeCallbacks(prefetchNextPage)
                     main.postDelayed(prefetchNextPage, 2000)
-                    // 比升级更早：先把当前页和后面几页的正文框测掉（每页几十毫秒），
-                    // 下一屏滑进来时绑定那一刻就是裁好的，不会先露出白边
-                    main.removeCallbacks(cropLookahead)
-                    main.postDelayed(cropLookahead, 220)
                 } else {
                     main.removeCallbacks(upgradePagesAfterScroll)
                     main.removeCallbacks(prefetchNextPage)
-                    main.removeCallbacks(cropLookahead)
                     // 一开始滑就丢掉预渲染任务：渲染线程只有一条，先保证当前屏
                     adapter.cancelPrefetch()
+                    // 提前测裁边也先停：滑动中的页会在绑定后现场补测（同样不闪），
+                    // 不跟占位图抢渲染线程
+                    adapter.scanningPaused = true
                     // 拖动/惯性滑动中只渲染低分辨率占位图，滑动本身就不会被大位图卡住
                     if (!draggingSeek) adapter.quick = true
                 }
@@ -610,15 +611,6 @@ class ReaderActivity : AppCompatActivity() {
             // 可见的每一页都要升级，不能只刷当前页 —— 否则旁边那半页一直是低清占位图
             rebindVisiblePages()
         }
-    }
-
-    /**
-     * 停手后（或读完当前页时）先把后面几页的正文框测出来。
-     * 每页约 20~40ms，比人翻页快得多；滑到那一页时裁边框已经知道了。
-     */
-    private val cropLookahead = Runnable {
-        if (!aliveForDeferredWork() || draggingSeek) return@Runnable
-        adapter.lookaheadCrops(currentPage, forward = 6, backward = 1)
     }
 
     /**
@@ -917,7 +909,6 @@ class ReaderActivity : AppCompatActivity() {
         // 那时 doc 已经 close，会抛 Already closed
         main.removeCallbacks(upgradePagesAfterScroll)
         main.removeCallbacks(prefetchNextPage)
-        main.removeCallbacks(cropLookahead)
         cancelPendingJump()
         if (::adapter.isInitialized) adapter.release()
         // onCreate 提前 finish 的路径（没有 uri、打不开文件）也会走到这里，
@@ -1047,19 +1038,16 @@ class ReaderActivity : AppCompatActivity() {
      * 只能按整页（带白边）排版，等检测回来再缩一下，就是
      * "划到哪儿才开始裁哪儿、还要等一两秒"。
      */
-    private var seedCache: Pair<Int, CropRect>? = null
-
     private fun seedContentFor(page: Int): CropRect? {
         if (!state.cropEnabled || state.manualCrop != null) return null
-        seedCache?.let { if (it.first == page) return it.second }
-        state.pageCrops[page]?.let {
-            seedCache = page to it
-            return it
-        }
+        state.pageCrops[page]?.let { return it }
         val c = runCatching {
             kotlinx.coroutines.runBlocking { RenderEngine.detectContent(doc, page) }
         }.getOrNull() ?: return null
-        seedCache = page to c
+        // 这一页的框是真测出来的，直接当它的缓存用：绑定那一刻就能按裁好的比例排版，
+        // 不用先拿种子排一遍再改（那就是用户看到的"闪一下"）
+        state.pageCrops[page] = c
+        schedulePersist()
         return c
     }
 
