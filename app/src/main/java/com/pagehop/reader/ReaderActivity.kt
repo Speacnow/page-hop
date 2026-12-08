@@ -431,6 +431,8 @@ class ReaderActivity : AppCompatActivity() {
         applyPageMode(keepPage = false)
         // 后台提前测后面几页的正文框：滑到那一页时绑定那一刻就知道框，不会出现"先按种子排、再缩一下"
         adapter.startCropScanner()
+        // 后台同时把后面几页按全分辨率渲染好：翻过去时缓存里已经有清晰图
+        adapter.startPagePrefetcher()
 
         b.pageList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
@@ -441,11 +443,11 @@ class ReaderActivity : AppCompatActivity() {
                     // 停手 0.5 秒就升级成清晰图：再等下去用户看到的就是"翻到新页先糊一会儿"。
                     // 500ms 是折中值——太早（<200ms）快速连翻时会来回抢渲染线程
                     main.postDelayed(upgradePagesAfterScroll, 500)
-                    main.removeCallbacks(prefetchNextPage)
-                    main.postDelayed(prefetchNextPage, 1200)
+                    // 当前页一稳定就开始往后预渲染（后台循环，见 startPagePrefetcher），
+                    // 翻过去时缓存里已经有清晰图
+                    main.post { if (aliveForDeferredWork()) adapter.startPagePrefetcher() }
                 } else {
                     main.removeCallbacks(upgradePagesAfterScroll)
-                    main.removeCallbacks(prefetchNextPage)
                     // 一开始滑就丢掉预渲染任务：渲染线程只有一条，先保证当前屏
                     adapter.cancelPrefetch()
                     // 提前测裁边也先停：滑动中的页会在绑定后现场补测（同样不闪），
@@ -617,17 +619,6 @@ class ReaderActivity : AppCompatActivity() {
             // 可见的每一页都要升级，不能只刷当前页 —— 否则旁边那半页一直是低清占位图
             rebindVisiblePages()
         }
-    }
-
-    /**
-     * 停手一会儿后，把接下来两页按全分辨率预渲染好。
-     * 这样往下滑的时候是直接命中缓存，不用等渲染。
-     */
-    private val prefetchNextPage = Runnable {
-        if (!aliveForDeferredWork() || draggingSeek) return@Runnable
-        // 预渲染后面三页**全分辨率**：翻过去时缓存里已经有清晰图，一翻就是清楚的。
-        // 三页是因为一次快速滑动经常跨过两页，只备两页会差一页
-        adapter.prefetchRange(currentPage + 1, 3)
     }
 
     /** 只重绑当前可见的页，不整表刷新（整表刷新会重置滚动位置） */
@@ -916,7 +907,6 @@ class ReaderActivity : AppCompatActivity() {
         // 这两个是"停手后才跑"的延迟任务：不摘掉的话，销毁之后还会跑一次，
         // 那时 doc 已经 close，会抛 Already closed
         main.removeCallbacks(upgradePagesAfterScroll)
-        main.removeCallbacks(prefetchNextPage)
         cancelPendingJump()
         if (::adapter.isInitialized) adapter.release()
         // onCreate 提前 finish 的路径（没有 uri、打不开文件）也会走到这里，

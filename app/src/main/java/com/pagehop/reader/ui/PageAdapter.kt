@@ -321,36 +321,72 @@ class PageAdapter(
     }
 
     /**
-     * 预渲染从 [from] 开始的 [count] 页，只为把位图放进渲染缓存——往下滑到它时就不用等。
-     * 每页之间可取消：一旦用户又开始滑，[cancelPrefetch] 立刻把剩下的丢掉，
-     * 不跟"当前屏的占位渲染"抢那条唯一的 pdfium 线程。
+     * 后台把"后面几页"按全分辨率渲染好，一直跑（停手时才跑）。
+     *
+     * 目标：翻页/滑屏时缓存里已经有清晰图，**不出现"空白"或"先糊一下"**。
+     * 所以不是"翻到才渲染"，而是当前页一稳定，就按窗口 [当前+1, 当前+6]
+     * 一页一页往后补；窗口里全都有图了就歇着，等当前页变化再补。
+     *
+     * 和裁边扫描器一样，滑动中暂停（`scanningPaused`），不跟占位图抢渲染线程。
      */
-    fun prefetchRange(from: Int, count: Int) {
-        if (isReleased) return
-        cancelPrefetch()
+    fun startPagePrefetcher() {
+        if (isReleased || prefetchJob != null) return
         prefetchJob = scope.launch {
-            for (i in 0 until count) {
-                val page = from + i
-                if (page !in 0 until doc.pageCount) continue
-                val perPage = state.pageCrops[page]
-                val hint: CropRect? = when {
-                    !state.cropEnabled -> CropRect.FULL
-                    state.manualCrop != null -> state.manualCrop
-                    perPage != null -> CropMath.expand(perPage, state.cropPad)
-                    bookContent != null -> CropMath.expand(bookContent!!, state.cropPad)
-                    else -> null
+            while (isActive) {
+                if (scanningPaused || isReleased) {
+                    delay(200)
+                    continue
                 }
+                // 当前页还在等升级清晰图：先别抢渲染线程
+                if (quick) {
+                    delay(300)
+                    continue
+                }
+                val from = currentPos()
+                val fullW = (screenWidth() * renderScale).toInt()
+                var target = -1
+                for (d in 1..PREFETCH_AHEAD) {
+                    val p = from + d
+                    if (p < 0 || p >= doc.pageCount) continue
+                    val h = resolveCrop(p) ?: CropRect.FULL
+                    if (RenderEngine.cachedPage(docId, p, fullW, h, state.cropPad) != null) continue
+                    target = p
+                    break
+                }
+                if (target < 0) {
+                    delay(400)
+                    continue
+                }
+                // 正文框还不知道就先测：拿种子框渲染出来的位图，等真框回来比例对不上，
+                // 缓存键也不同，等于白渲染
+                if (state.cropEnabled && state.manualCrop == null && state.pageCrops[target] == null) {
+                    val c = RenderEngine.detectContent(doc, target)
+                    if (c != null && isActive && !isReleased) onCropFound(target, c)
+                }
+                val hint = resolveCrop(target) ?: CropRect.FULL
+                val started = android.os.SystemClock.elapsedRealtime()
                 RenderEngine.loadPage(
                     doc = doc,
                     docId = docId,
-                    page = page,
-                    screenWidth = (screenWidth() * renderScale).toInt(),
+                    page = target,
+                    screenWidth = fullW,
                     cropHint = hint,
                     analyze = false,
                     pad = state.cropPad,
                 )
+                android.util.Log.i(
+                    "PageHop",
+                    "prefetch p=$target dt=${android.os.SystemClock.elapsedRealtime() - started}",
+                )
+                delay(50)
             }
         }
+    }
+
+    /** 停掉后台预渲染（滑动开始 / 销毁时） */
+    fun cancelPrefetch() {
+        prefetchJob?.cancel()
+        prefetchJob = null
     }
 
     /**
@@ -404,11 +440,6 @@ class PageAdapter(
         }
     }
 
-    fun cancelPrefetch() {
-        prefetchJob?.cancel()
-        prefetchJob = null
-    }
-
     fun release() {
         isReleased = true
         prefetchJob?.cancel()
@@ -419,6 +450,9 @@ class PageAdapter(
     }
 
     companion object {
+        /** 往后预渲染几页 */
+        private const val PREFETCH_AHEAD = 6
+
         /** 调试计数：因重绑而清空位图的次数 */
         @JvmStatic
         var clearedBinds = 0
