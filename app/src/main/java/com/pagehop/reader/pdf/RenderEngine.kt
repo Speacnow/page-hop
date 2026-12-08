@@ -128,6 +128,19 @@ object RenderEngine {
         "$docId#$page#$bucket#${(pad * 1000).toInt()}"
 
     /**
+     * 只查缓存，不渲染：这一页有没有现成的全分辨率位图？
+     * 快速滑动时先问一句，有就直接显示清晰图，别先摆一张 50% 的占位图让人等。
+     */
+    fun cachedPage(docId: String, page: Int, screenWidth: Int, cropHint: CropRect?, pad: Float): Bitmap? {
+        val c = cropHint ?: CropRect.FULL
+        val contentW = c.w.coerceIn(0.3f, 1f)
+        val wanted = (screenWidth / contentW).toInt()
+            .coerceIn(screenWidth, (screenWidth * 1.55f).toInt())
+        val bucket = (wanted / 16) * 16
+        return cache.get(cacheKey(docId, page, bucket, pad))
+    }
+
+    /**
      * 只做"正文框检测"（低分辨率渲染），不产出整页位图。
      * 横向翻页开书时用它先测一页，给整本书定一个统一的裁边框。
      */

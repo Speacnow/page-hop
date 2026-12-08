@@ -438,11 +438,11 @@ class ReaderActivity : AppCompatActivity() {
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     if (::adapter.isInitialized) adapter.scanningPaused = false
                     main.removeCallbacks(upgradePagesAfterScroll)
-                    // 停够 1 秒才升级成清晰图：翻页间隙里塞一次全分辨率渲染（约 100ms），
-                    // 下一页的占位图就要排队等它 —— 手感就是"每翻一页卡一下"
-                    main.postDelayed(upgradePagesAfterScroll, 1000)
+                    // 停手 0.5 秒就升级成清晰图：再等下去用户看到的就是"翻到新页先糊一会儿"。
+                    // 500ms 是折中值——太早（<200ms）快速连翻时会来回抢渲染线程
+                    main.postDelayed(upgradePagesAfterScroll, 500)
                     main.removeCallbacks(prefetchNextPage)
-                    main.postDelayed(prefetchNextPage, 2000)
+                    main.postDelayed(prefetchNextPage, 1200)
                 } else {
                     main.removeCallbacks(upgradePagesAfterScroll)
                     main.removeCallbacks(prefetchNextPage)
@@ -611,6 +611,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private val upgradePagesAfterScroll = Runnable {
         if (!aliveForDeferredWork() || draggingSeek) return@Runnable
+        android.util.Log.i("PageHop", "upgrade t=${android.os.SystemClock.elapsedRealtime()}")
         if (adapter.quick) {
             adapter.quick = false
             // 可见的每一页都要升级，不能只刷当前页 —— 否则旁边那半页一直是低清占位图
@@ -624,7 +625,9 @@ class ReaderActivity : AppCompatActivity() {
      */
     private val prefetchNextPage = Runnable {
         if (!aliveForDeferredWork() || draggingSeek) return@Runnable
-        adapter.prefetchRange(currentPage + 1, 1)
+        // 预渲染后面三页**全分辨率**：翻过去时缓存里已经有清晰图，一翻就是清楚的。
+        // 三页是因为一次快速滑动经常跨过两页，只备两页会差一页
+        adapter.prefetchRange(currentPage + 1, 3)
     }
 
     /** 只重绑当前可见的页，不整表刷新（整表刷新会重置滚动位置） */

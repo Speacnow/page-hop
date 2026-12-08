@@ -194,6 +194,7 @@ class PageAdapter(
         }
 
         holder.job?.cancel()
+        val bindAt = android.os.SystemClock.elapsedRealtime()
         holder.job = scope.launch {
             // 这一页的正文框还不知道：**先测出来再画**。
             // 之前的做法是先用"整本种子框"排版、画出来，等检测结果回来再缩一下——
@@ -216,6 +217,19 @@ class PageAdapter(
                 }
             }
             if (quick) {
+                // 先问一句：这一页有没有现成的全分辨率位图（预渲染过 / 刚升级过）？
+                // 有就直接用——用户看到的是清晰页面，而不是先糊 0.5 秒再变清楚。
+                val fullW = (screenWidth() * renderScale).toInt()
+                val cached = RenderEngine.cachedPage(docId, position, fullW, hintNow, state.cropPad)
+                if (cached != null && pv.pageIndex == position) {
+                    setSrc(pv, position, hintNow ?: CropRect.FULL)
+                    pv.bitmap = cached
+                    android.util.Log.i(
+                        "PageHop",
+                        "shown p=$position quick=cache dt=${android.os.SystemClock.elapsedRealtime() - bindAt}",
+                    )
+                    return@launch
+                }
                 // 扫页/快速滑动中：只渲染一张低分辨率的占位图就收工。这里如果继续排全分辨率
                 // 渲染，队列会被一帧一换的整页渲染堵死，反而什么都看不到（纯白）。
                 // 还不知道框时**就着这张位图检测**（analyzeInline）：省掉一次单独的检测渲染，
@@ -243,6 +257,10 @@ class PageAdapter(
                     // 页高只按上面的"正文框比例"算。
                     setSrc(pv, position, fast.crop ?: CropRect.FULL)
                     pv.bitmap = fast.bitmap
+                    android.util.Log.i(
+                        "PageHop",
+                        "shown p=$position quick=true dt=${android.os.SystemClock.elapsedRealtime() - bindAt}",
+                    )
                 }
                 return@launch
             }
@@ -263,6 +281,10 @@ class PageAdapter(
                 pv.aspect = rendered.aspect
                 setSrc(pv, position, rendered.crop ?: CropRect.FULL)
                 pv.bitmap = rendered.bitmap
+                android.util.Log.i(
+                    "PageHop",
+                    "shown p=$position quick=false dt=${android.os.SystemClock.elapsedRealtime() - bindAt}",
+                )
             } else if (rendered == null && pv.pageIndex == position) {
                 pv.errorText = "第 ${position + 1} 页渲染失败"
             }
