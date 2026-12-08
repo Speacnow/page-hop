@@ -44,6 +44,18 @@ class ZoomFrame @JvmOverloads constructor(
     /** 手势结束，可以按新比例重新渲染 */
     var onScaleSettled: ((Float) -> Unit)? = null
 
+    /**
+     * 放大后已经挪到这一页的边上、还在继续往外拖：翻页。
+     * 参数 true = 下一页。
+     * 放大状态下单指全给了平移，没有这个出口就再也翻不了页
+     * （横向翻页模式尤其明显，那里本来就没有纵向滚动可以把页推走）。
+     */
+    var onPageTurn: ((Boolean) -> Unit)? = null
+
+    /** 拖到边缘后再拉这么多像素就算翻页 */
+    private var edgeAccum = 0f
+    private var turnedThisGesture = false
+
     var scale: Float = 1f
         private set
 
@@ -93,6 +105,12 @@ class ZoomFrame @JvmOverloads constructor(
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
+    /** 拖到页边后再往外拉这么多像素 = 翻页 */
+    private val edgeTurnPx = 72f * resources.displayMetrics.density
+
+    /** 已经在页边上、松手时还有这一点点余量也算翻页（手指一抬就走，不用死拉） */
+    private val edgeFlingPx = 20f * resources.displayMetrics.density
+
     private val child: android.view.View? get() = if (childCount > 0) getChildAt(0) else null
 
     private fun span(e: MotionEvent): Float {
@@ -128,6 +146,8 @@ class ZoomFrame @JvmOverloads constructor(
                 handling = false
                 zooming = false
                 span0 = 0f
+                edgeAccum = 0f
+                turnedThisGesture = false
                 lastX = e.x
                 lastY = e.y
             }
@@ -233,7 +253,7 @@ class ZoomFrame @JvmOverloads constructor(
                     // 横向翻页模式没有列表可滚，纵向也在这里平移
                     val dx = e.x - lastX
                     val dy = e.y - lastY
-                    if (panVerticalByTranslation) panBy(dx, dy) else panHorizontal(dx)
+                    if (panVerticalByTranslation) panSingleFinger(dx, dy) else panHorizontal(dx)
                     lastX = e.x
                     lastY = e.y
                 }
@@ -241,10 +261,18 @@ class ZoomFrame @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                // 已经在页边上、松手时还有余量：也算翻页（不用把手指拉到很远）
+                if (e.actionMasked == MotionEvent.ACTION_UP &&
+                    !turnedThisGesture && abs(edgeAccum) > edgeFlingPx
+                ) {
+                    onPageTurn?.invoke(edgeAccum < 0f)
+                }
                 handling = false
                 zooming = false
                 span0 = 0f
                 downPointers = 0
+                edgeAccum = 0f
+                turnedThisGesture = false
                 // 缩到"差不多 1x"就归位。残留 1.03~1.14 倍的两种下场都很糟：
                 // ①单指拖动被当成"平移"（余量只有几十像素），页面看起来是 1x 却再也滚不动；
                 // ②用户以为滚不动，按住再拖，反而触发了长按框选高亮。
@@ -348,6 +376,32 @@ class ZoomFrame @JvmOverloads constructor(
     }
 
     /**
+     * 横向翻页模式的单指拖动：两轴都平移，并且判断"已经到边还在往外拖"——
+     * 那是翻页的手势（否则放大之后就再也翻不了页）。
+     */
+    private fun panSingleFinger(dx: Float, dy: Float) {
+        if (scale <= 1.001f) return
+        val beforeTx = tx
+        panBy(dx, dy)
+        if (turnedThisGesture) return
+        // 实际只挪了 applied，剩下的（leftover）说明已经顶到页边
+        val applied = tx - beforeTx
+        val leftover = dx - applied
+        val horizontal = abs(dx) > abs(dy) * 1.2f
+        if (horizontal && abs(leftover) > 0.5f) {
+            edgeAccum = if (edgeAccum * leftover > 0f) edgeAccum + leftover else leftover
+            if (abs(edgeAccum) > edgeTurnPx) {
+                val forward = edgeAccum < 0f
+                turnedThisGesture = true
+                edgeAccum = 0f
+                onPageTurn?.invoke(forward)
+            }
+        } else {
+            edgeAccum = 0f
+        }
+    }
+
+    /**
      * 平移。横向仍然用 translationX（页宽 = 屏宽，必须能左右挪）；
      * **纵向改成滚动列表**——之前纵向也是 translation，能看到的永远只有放大前那一屏，
      * 滚不到整本书的其他地方。
@@ -418,5 +472,16 @@ class ZoomFrame @JvmOverloads constructor(
         applyTransform()
         onScaleChanged?.invoke(scale)
         onScaleSettled?.invoke(scale)
+    }
+
+    /**
+     * 只把平移归位、保留放大倍数。
+     * 横向翻页时用：下一页从左上角开始看，但放大倍数留着，
+     * 不用每翻一页重新捏一次。
+     */
+    fun resetPan() {
+        tx = 0f
+        ty = 0f
+        applyTransform()
     }
 }
