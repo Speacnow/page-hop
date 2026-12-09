@@ -145,11 +145,9 @@ class ReaderActivity : AppCompatActivity() {
         b = ActivityReaderBinding.inflate(layoutInflater)
         setContentView(b.root)
         // 常驻 120Hz：系统默认把普通应用压在 60Hz，不主动要的话滑动明显更顿。
-        // 墨水屏没有意义，而且部分设备会因此多刷一次。
-        if (!isEink()) {
-            runCatching {
-                window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
-            }
+        // 这台机器上用 preferredRefreshRate 就能稳定锁在 120Hz。
+        runCatching {
+            window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
         }
         enableImmersiveMode()
         applyBarLayout(
@@ -436,44 +434,6 @@ class ReaderActivity : AppCompatActivity() {
         // 滑动时用低分辨率占位：约 50% 屏宽，渲染量只有全分辨率的 1/4
         adapter.quickWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt().coerceAtLeast(360)
         b.pageList.adapter = adapter
-        // 水墨屏 CPU 弱：预渲染窗口缩到 3 页，保证翻过去之前能补完
-        adapter.setPrefetchAhead(if (isEink()) 3 else 6)
-        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
-        // 墨水屏：手指拖动时列表不跟手滚（连续局部刷新全是残影），
-        // 横扫超过 12% 屏宽松手算翻一页 —— 只有一次整屏重绘
-        b.pageList.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
-            private var downX = 0f
-            private var downY = 0f
-            private var tracking = false
-
-            override fun onInterceptTouchEvent(rv: RecyclerView, e: android.view.MotionEvent): Boolean {
-                if (!isEink() || penMode || textMode) return false
-                when (e.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN -> {
-                        downX = e.x; downY = e.y; tracking = true
-                    }
-                    android.view.MotionEvent.ACTION_MOVE -> {
-                        val dx = e.x - downX
-                        val dy = e.y - downY
-                        if (tracking && abs(dx) > slop && abs(dx) > abs(dy)) return true
-                    }
-                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
-                        tracking = false
-                }
-                return false
-            }
-
-            override fun onTouchEvent(rv: RecyclerView, e: android.view.MotionEvent) {
-                when (e.actionMasked) {
-                    android.view.MotionEvent.ACTION_UP -> {
-                        val dx = e.x - downX
-                        if (abs(dx) > rv.width * 0.12f) scrollByViewport(forward = dx < 0)
-                        tracking = false
-                    }
-                    android.view.MotionEvent.ACTION_CANCEL -> tracking = false
-                }
-            }
-        })
         applyPageMode(keepPage = false)
         // 后台提前测后面几页的正文框：滑到那一页时绑定那一刻就知道框，不会出现"先按种子排、再缩一下"
         adapter.startCropScanner()
@@ -631,9 +591,6 @@ class ReaderActivity : AppCompatActivity() {
         // 这样连"滚出去又被缓存复用、没有重新绑定"的页面也会立刻跟着变，
         // 不会再出现"下一页的下一页还是旧主题"。
         ColorModes.active = state.colorMode
-        ColorModes.updateEink(isEink(), UiPrefs.einkContrast)
-        einkApplied = isEink()
-        einkContrastApplied = UiPrefs.einkContrast
         b.root.setBackgroundColor(ColorModes.background(state.colorMode))
         for (i in 0 until b.pageList.childCount) {
             b.pageList.getChildAt(i).invalidate()
@@ -758,13 +715,6 @@ class ReaderActivity : AppCompatActivity() {
         for (v in arrayOf<View>(b.topBarScroll, b.bottomBar)) {
             // 连点时会重启动画，end action 必须按当前状态判断，否则栏会莫名其妙消失
             v.animate().cancel()
-            if (isEink()) {
-                // 墨水屏不做滑入滑出：一次动画就是十几次局部刷新，全是残影
-                v.alpha = if (visible) 1f else 0f
-                v.translationY = 0f
-                v.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-                continue
-            }
             if (visible) {
                 v.visibility = View.VISIBLE
                 v.animate().alpha(1f).translationY(0f).setDuration(160).start()
@@ -954,22 +904,9 @@ class ReaderActivity : AppCompatActivity() {
             applyBarTheme()
             updateCornerButton()
             // 设置页里改了翻页方式：回来立刻生效，并停在原来那一页
-            val wantMode = if (isEink()) UiPrefs.PAGE_MODE_SINGLE else UiPrefs.pageMode
-            if (wantMode != appliedPageMode) applyPageMode(keepPage = true)
-            // 水墨屏开关/对比度变了：重建滤镜并重画
-            if (isEink() != einkApplied || UiPrefs.einkContrast != einkContrastApplied) {
-                applyColorMode()
-                adapter.setPrefetchAhead(if (isEink()) 3 else 6)
-                rebindVisiblePages()
-            }
-            einkApplied = isEink()
-            einkContrastApplied = UiPrefs.einkContrast
+            if (UiPrefs.pageMode != appliedPageMode) applyPageMode(keepPage = true)
         }
     }
-
-    /** 上一次应用过的水墨屏状态，用来判断从设置页回来要不要重来一遍 */
-    private var einkApplied = false
-    private var einkContrastApplied = 1
 
     override fun onDestroy() {
         main.removeCallbacks(persistRunnable)
@@ -1121,13 +1058,9 @@ class ReaderActivity : AppCompatActivity() {
      * 按设置切换翻页方式：
      * 0 = 上下滑动（连续）、1 = 左右滑动（连续）、2 = 单页翻页（左右 + 吸附）。
      */
-    /** 水墨屏模式：掌阅之类的设备，刷新慢、局部更新留残影 */
-    private fun isEink(): Boolean = UiPrefs.einkMode
-
     private fun applyPageMode(keepPage: Boolean) {
         if (!::adapter.isInitialized) return
-        // 墨水屏固定单页翻页：连续滚动每帧局部刷新，拖动时全是拖影
-        val mode = if (isEink()) UiPrefs.PAGE_MODE_SINGLE else UiPrefs.pageMode
+        val mode = UiPrefs.pageMode
         val horizontal = mode != UiPrefs.PAGE_MODE_VERTICAL
         val page = currentPage
 
