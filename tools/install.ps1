@@ -1,6 +1,8 @@
 ﻿param(
     [string]$Apk = "",
-    [string]$Serial = ""
+    [string]$Serial = "",
+    # 允许降级安装（装回更低的 versionCode）
+    [switch]$Downgrade
 )
 
 # Install an APK to phone / emulator.
@@ -56,17 +58,17 @@ $null = & $adb @sArg shell wm dismiss-keyguard 2>$null
 
 $remote = '/data/local/tmp/pagehop-install.apk'
 $job = Start-Job -ScriptBlock {
-    param($adbPath, $apkPath, $serialArgs, $remotePath)
+    param($adbPath, $apkPath, $serialArgs, $remotePath, $dn = '')
     $out = @()
     $out += & $adbPath @serialArgs push $apkPath $remotePath 2>&1
     if (($out -join "`n") -match 'pushed|skipped') {
-        $out += & $adbPath @serialArgs shell pm install -r -t $remotePath 2>&1
+        $out += & $adbPath @serialArgs shell pm install -r -t $dn $remotePath 2>&1
     }
     if (($out -join "`n") -notmatch 'Success') {
-        $out += & $adbPath @serialArgs install -r $apkPath 2>&1
+        $out += & $adbPath @serialArgs install -r $dn $apkPath 2>&1
     }
     $out
-} -ArgumentList $adb, $Apk, $sArg, $remote
+} -ArgumentList $adb, $Apk, $sArg, $remote, $(if ($Downgrade) { '-d' } else { '' })
 
 function Get-FocusWindow {
     $f = & $adb @sArg shell dumpsys window 2>$null | Select-String -Pattern 'mCurrentFocus' | Select-Object -First 1
