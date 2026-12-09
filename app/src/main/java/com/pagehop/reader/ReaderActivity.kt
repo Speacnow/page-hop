@@ -987,19 +987,14 @@ class ReaderActivity : AppCompatActivity() {
      * - 锁定中 → 点一下 = 解除锁定，恢复跟随重力
      */
     private fun toggleRotateLock() {
+        // 状态只看图标（旋转箭头 / 图钉），不再弹 Toast
         if (UiPrefs.rotateAuto) {
             val landscape = isLandscapeNow()
             UiPrefs.setRotateMode(this, auto = false, lockLandscape = landscape)
             applyRotation()
-            Toast.makeText(
-                this,
-                if (landscape) "已锁定横屏（不受系统旋转影响）" else "已锁定竖屏（不受系统旋转影响）",
-                Toast.LENGTH_SHORT,
-            ).show()
         } else {
             UiPrefs.setRotateMode(this, auto = true, lockLandscape = UiPrefs.rotateLockLandscape)
             applyRotation()
-            Toast.makeText(this, "自动旋转已开启：跟随手机姿态", Toast.LENGTH_SHORT).show()
         }
     }
 
