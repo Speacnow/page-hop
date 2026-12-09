@@ -39,6 +39,12 @@ class ZoomFrame @JvmOverloads constructor(
             if (!value) resetZoom()
         }
 
+    /**
+     * 手指按下 / 抬起。用来在交互期间停掉后台预渲染——
+     * 渲染线程只有一条，后台每页 300ms 的渲染会把拖动抢得一顿一顿的。
+     */
+    var onGestureActive: ((Boolean) -> Unit)? = null
+
     /** 缩放比例变化（实时） */
     var onScaleChanged: ((Float) -> Unit)? = null
     /** 手势结束，可以按新比例重新渲染 */
@@ -51,6 +57,13 @@ class ZoomFrame @JvmOverloads constructor(
      * （横向翻页模式尤其明显，那里本来就没有纵向滚动可以把页推走）。
      */
     var onPageTurn: ((Boolean) -> Unit)? = null
+
+    /**
+     * 本次单指拖动锁定的方向：0 = 还没定，1 = 只横向，2 = 只纵向。
+     * 拖动只允许沿一个轴走（用户明确要求：放大前后都只有水平/垂直两个方向），
+     * 斜着拖也不会同时产生横向和纵向位移。
+     */
+    private var lockedAxis = 0
 
     /** 拖到边缘后再拉这么多像素就算翻页 */
     private var edgeAccum = 0f
@@ -148,8 +161,10 @@ class ZoomFrame @JvmOverloads constructor(
                 span0 = 0f
                 edgeAccum = 0f
                 turnedThisGesture = false
+                lockedAxis = 0
                 lastX = e.x
                 lastY = e.y
+                onGestureActive?.invoke(true)
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -170,7 +185,12 @@ class ZoomFrame @JvmOverloads constructor(
 
             MotionEvent.ACTION_MOVE -> downPointers = e.pointerCount
 
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> downPointers = 0
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                downPointers = 0
+                // 手势可能整段被 RecyclerView 吃掉（列表滚动），onTouchEvent 收不到 UP，
+                // 所以在这里也必须把"触摸中"关掉——否则后台预渲染会一直停着
+                onGestureActive?.invoke(false)
+            }
         }
         return super.dispatchTouchEvent(e)
     }
@@ -273,6 +293,8 @@ class ZoomFrame @JvmOverloads constructor(
                 downPointers = 0
                 edgeAccum = 0f
                 turnedThisGesture = false
+                lockedAxis = 0
+                onGestureActive?.invoke(false)
                 // 缩到"差不多 1x"就归位。残留 1.03~1.14 倍的两种下场都很糟：
                 // ①单指拖动被当成"平移"（余量只有几十像素），页面看起来是 1x 却再也滚不动；
                 // ②用户以为滚不动，按住再拖，反而触发了长按框选高亮。
@@ -381,13 +403,23 @@ class ZoomFrame @JvmOverloads constructor(
      */
     private fun panSingleFinger(dx: Float, dy: Float) {
         if (scale <= 1.001f) return
+        // 先定方向：一旦某次移动超过 touchSlop，就锁到主方向，整个手势只走这个轴
+        if (lockedAxis == 0) {
+            if (abs(dx) > slop || abs(dy) > slop) {
+                lockedAxis = if (abs(dx) >= abs(dy)) 1 else 2
+            } else {
+                return
+            }
+        }
+        val pdx = if (lockedAxis == 1) dx else 0f
+        val pdy = if (lockedAxis == 2) dy else 0f
         val beforeTx = tx
-        panBy(dx, dy)
+        panBy(pdx, pdy)
         if (turnedThisGesture) return
         // 实际只挪了 applied，剩下的（leftover）说明已经顶到页边
         val applied = tx - beforeTx
-        val leftover = dx - applied
-        val horizontal = abs(dx) > abs(dy) * 1.2f
+        val leftover = pdx - applied
+        val horizontal = lockedAxis == 1
         if (horizontal && abs(leftover) > 0.5f) {
             edgeAccum = if (edgeAccum * leftover > 0f) edgeAccum + leftover else leftover
             if (abs(edgeAccum) > edgeTurnPx) {

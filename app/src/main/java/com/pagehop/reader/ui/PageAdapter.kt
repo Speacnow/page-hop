@@ -333,7 +333,7 @@ class PageAdapter(
         if (isReleased || prefetchJob != null) return
         prefetchJob = scope.launch {
             while (isActive) {
-                if (scanningPaused || isReleased) {
+                if (scanningPaused || touchPaused || isReleased) {
                     delay(200)
                     continue
                 }
@@ -408,11 +408,18 @@ class PageAdapter(
     @Volatile
     var scanningPaused: Boolean = false
 
+    /**
+     * 手指正按在屏幕上（拖动/缩放）。触摸期间连裁边扫描也停掉：
+     * 后台每页 20~40ms 的检测会插到拖动帧里，表现就是一卡一卡的。
+     */
+    @Volatile
+    var touchPaused: Boolean = false
+
     fun startCropScanner() {
         if (isReleased || scanJob != null) return
         scanJob = scope.launch {
             while (isActive) {
-                if (scanningPaused || fitPages || !state.cropEnabled || state.manualCrop != null) {
+                if (scanningPaused || touchPaused || fitPages || !state.cropEnabled || state.manualCrop != null) {
                     delay(250)
                     continue
                 }

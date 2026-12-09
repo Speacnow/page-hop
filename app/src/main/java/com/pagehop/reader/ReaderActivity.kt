@@ -284,6 +284,12 @@ class ReaderActivity : AppCompatActivity() {
         // 放大后已经把页面拖到边上、还在继续拉：翻页（横向翻页模式唯一的翻页出口）
         b.zoomFrame.onPageTurn = { forward -> scrollByViewport(forward) }
 
+        // 手指一按下就停掉后台的裁边扫描/预渲染：渲染线程只有一条，
+        // 后台每页 300ms 的渲染夹在拖动帧里，手感就是一卡一卡
+        b.zoomFrame.onGestureActive = { active ->
+            if (::adapter.isInitialized) adapter.touchPaused = active
+        }
+
         val savedPage = currentPage
         b.pageList.post {
             (b.pageList.layoutManager as? LinearLayoutManager)
