@@ -329,6 +329,11 @@ class PageAdapter(
      *
      * 和裁边扫描器一样，滑动中暂停（`scanningPaused`），不跟占位图抢渲染线程。
      */
+    /** 预渲染窗口页数：手机 6，墨水屏 3（弱 CPU，翻页前能补完更重要） */
+    fun setPrefetchAhead(n: Int) {
+        prefetchAhead = n.coerceIn(1, 8)
+    }
+
     fun startPagePrefetcher() {
         if (isReleased || prefetchJob != null) return
         prefetchJob = scope.launch {
@@ -345,7 +350,7 @@ class PageAdapter(
                 val from = currentPos()
                 val fullW = (screenWidth() * renderScale).toInt()
                 var target = -1
-                for (d in 1..PREFETCH_AHEAD) {
+                for (d in 1..prefetchAhead) {
                     val p = from + d
                     if (p < 0 || p >= doc.pageCount) continue
                     val h = resolveCrop(p) ?: CropRect.FULL
@@ -457,8 +462,8 @@ class PageAdapter(
     }
 
     companion object {
-        /** 往后预渲染几页 */
-        private const val PREFETCH_AHEAD = 6
+        /** 往后预渲染几页（墨水屏 CPU 弱，改小一点，见 [prefetchAhead]） */
+        private var prefetchAhead = 6
 
         /** 调试计数：因重绑而清空位图的次数 */
         @JvmStatic

@@ -35,6 +35,10 @@ object UiPrefs {
     private const val K_HINT_COLOR = "flip_hint_color"
     private const val K_ROTATE_AUTO = "rotate_auto"
     private const val K_ROTATE_LAND = "rotate_lock_landscape"
+    private const val K_EINK = "eink_mode"
+    private const val K_EINK_CONTRAST = "eink_contrast"
+    private const val K_EINK_SEEN = "eink_auto_checked"
+    private const val K_EINK_PREV_MODE = "eink_prev_page_mode"
 
     /**
      * 旋转模式：true = 跟随设备重力（SCREEN_ORIENTATION_SENSOR），
@@ -134,6 +138,17 @@ object UiPrefs {
     var pageMode: Int = PAGE_MODE_VERTICAL
         private set
 
+    /**
+     * 水墨屏模式：锁定单页翻页、关掉所有动画、灰度 + 对比度、滑动翻页改成整页跳转。
+     * 墨水屏刷新慢、局部更新会留残影，所以这套是"少刷新"的组合，不是主题。
+     */
+    var einkMode: Boolean = false
+        private set
+
+    /** 水墨屏对比度：0 = 柔和，1 = 标准，2 = 高对比 */
+    var einkContrast: Int = 1
+        private set
+
     /** 长按预览时是否画红色棋盘格线 */
     var gridLines: Boolean = true
         private set
@@ -209,6 +224,12 @@ object UiPrefs {
         flipHintColor = p.getInt(K_HINT_COLOR, 0xFFFFB7C5.toInt())
         rotateAuto = p.getBoolean(K_ROTATE_AUTO, true)
         rotateLockLandscape = p.getBoolean(K_ROTATE_LAND, false)
+        einkContrast = p.getInt(K_EINK_CONTRAST, 1).coerceIn(0, 2)
+        einkMode = p.getBoolean(K_EINK, detectEinkHardware())
+        if (!p.getBoolean(K_EINK_SEEN, false)) {
+            // 第一次运行：按设备型号猜一次，之后以用户设置为准
+            p.edit().putBoolean(K_EINK_SEEN, true).apply()
+        }
         gridLines = p.getBoolean(K_GRID, true)
         gridColor = p.getInt(K_GRID_COLOR, 0xFFFFB7C5.toInt())
         barColor = p.getInt(K_BAR, 0xFFFFB7C5.toInt())
@@ -277,6 +298,45 @@ object UiPrefs {
     fun setCenterZoom(ctx: Context, on: Boolean) {
         centerZoom = on
         edit(ctx).putBoolean(K_CENTER_ZOOM, on).apply()
+    }
+
+    /**
+     * 开关水墨屏。打开时记住原来的翻页方式并切成单页翻页，
+     * 关掉时恢复——不然用户用一次水墨屏，手机上就永远停在单页翻页了。
+     */
+    fun setEinkMode(ctx: Context, on: Boolean) {
+        val was = einkMode
+        einkMode = on
+        val e = edit(ctx).putBoolean(K_EINK, on).putBoolean(K_EINK_SEEN, true)
+        if (on && !was) {
+            e.putInt(K_EINK_PREV_MODE, pageMode)
+            if (pageMode != PAGE_MODE_SINGLE) setPageMode(ctx, PAGE_MODE_SINGLE)
+        } else if (!on && was) {
+            val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+                .getInt(K_EINK_PREV_MODE, PAGE_MODE_VERTICAL)
+            setPageMode(ctx, if (p == PAGE_MODE_SINGLE) PAGE_MODE_VERTICAL else p)
+        }
+        e.apply()
+    }
+
+    fun setEinkContrast(ctx: Context, level: Int) {
+        einkContrast = level.coerceIn(0, 2)
+        edit(ctx).putInt(K_EINK_CONTRAST, einkContrast).apply()
+    }
+
+    /**
+     * 粗判是不是墨水屏设备：掌阅 / 文石(Boox) / 海信 等厂商。
+     * 判错也没关系——设置里手动开关一次就覆盖了。
+     */
+    private fun detectEinkHardware(): Boolean {
+        val s = listOf(
+            android.os.Build.MANUFACTURER,
+            android.os.Build.BRAND,
+            android.os.Build.PRODUCT,
+            android.os.Build.MODEL,
+        ).joinToString(" ").lowercase()
+        return listOf("ireader", "onyx", "boox", "hisense", "meebook", "likebook", "koo")
+            .any { it in s }
     }
 
     fun setPageMode(ctx: Context, mode: Int) {

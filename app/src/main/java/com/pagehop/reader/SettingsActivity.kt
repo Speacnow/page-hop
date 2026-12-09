@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -43,6 +44,7 @@ class SettingsActivity : AppCompatActivity() {
 
         setupAlpha()
         setupPageMode()
+        setupEink()
         setupGridSwitch()
         setupVolumeSwitch()
         setupExtraSwitches()
@@ -134,18 +136,55 @@ class SettingsActivity : AppCompatActivity() {
     private fun setupPageMode() {
         val chips = arrayOf(b.tvModeVertical, b.tvModeHorizontal, b.tvModeSingle)
         fun paint() {
+            val eink = UiPrefs.einkMode
             for ((i, tv) in chips.withIndex()) {
                 tv.isSelected = i == UiPrefs.pageMode
                 tv.setTextColor(if (i == UiPrefs.pageMode) 0xFFFFFFFF.toInt() else 0xB3FFFFFF.toInt())
+                // 水墨屏固定单页翻页：把另外两个变暗，点了也不响应
+                tv.alpha = if (eink && i != UiPrefs.PAGE_MODE_SINGLE) 0.35f else 1f
             }
         }
         for ((i, tv) in chips.withIndex()) {
             tv.setOnClickListener {
+                // 水墨屏固定单页翻页，点了别的模式也不生效——直接不响应，免得用户以为坏了
+                if (UiPrefs.einkMode) return@setOnClickListener
                 UiPrefs.setPageMode(this, i)
                 paint()
             }
         }
         paint()
+    }
+
+    /** 水墨屏模式：固定单页翻页 + 关动画 + 灰度，对比度三档 */
+    private fun setupEink() {
+        b.swEink.isChecked = UiPrefs.einkMode
+        b.boxEinkContrast.visibility = if (UiPrefs.einkMode) View.VISIBLE else View.GONE
+        b.swEink.setOnCheckedChangeListener { _, on ->
+            // setEinkMode 里已经处理了"切单页 / 恢复原方式"
+            UiPrefs.setEinkMode(this, on)
+            b.boxEinkContrast.visibility = if (on) View.VISIBLE else View.GONE
+            setupPageMode()
+            if (on) showEinkAppliedHint()
+        }
+        val chips = arrayOf(b.tvEinkSoft, b.tvEinkStd, b.tvEinkHigh)
+        fun paint() {
+            for ((i, tv) in chips.withIndex()) {
+                tv.isSelected = i == UiPrefs.einkContrast
+                tv.setTextColor(if (i == UiPrefs.einkContrast) 0xFFFFFFFF.toInt() else 0xB3FFFFFF.toInt())
+            }
+        }
+        for ((i, tv) in chips.withIndex()) {
+            tv.setOnClickListener {
+                UiPrefs.setEinkContrast(this, i)
+                paint()
+            }
+        }
+        paint()
+    }
+
+    /** 换个模式会立刻重排页面，给一句提示（墨水瓶上没有动画，用户容易以为没生效） */
+    private fun showEinkAppliedHint() {
+        Toast.makeText(this, "已切到单页翻页 + 灰度显示", Toast.LENGTH_SHORT).show()
     }
 
     private fun setupGridSwitch() {

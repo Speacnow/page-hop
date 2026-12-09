@@ -43,10 +43,6 @@ object ColorModes {
     /**
      * 护眼米黄：白色落到 #F4E8D0（米黄纸），黑色抬到 #2D2D2D（暖灰墨），
      * 对比度从原来的约 13:1 压到 5:1 左右。
-     *
-     * 旧版是交叉混色的矩阵，白（255）算出来是 (255,255,245) —— 几乎还是纯白，
-     * 所以看着刺眼。现在改成每通道一条独立的线性映射：out = a * in + b，
-     * a 由"纸色 - 墨色"反算，扫描件偏灰的纸面（亮度 230~240）也落在米黄区间。
      */
     private val SEPIA = ColorMatrix(
         floatArrayOf(
@@ -59,7 +55,6 @@ object ColorModes {
 
     /**
      * 棕褐对比：按参考图取色 —— 纸面 #FFE9CF，字色 #0E0300。
-     * 增益按实测纸面灰度 254 反算：in=254 正好落到纸色，in=0 落到字色，灰阶按比例过渡。
      */
     private val BROWN = ColorMatrix(
         floatArrayOf(
@@ -81,30 +76,86 @@ object ColorModes {
         )
     )
 
-    private fun build(mode: ColorModeKey): ColorFilter? = when (mode) {
-        ColorModeKey.NORMAL -> null
-        ColorModeKey.NIGHT -> ColorMatrixColorFilter(NIGHT)
-        ColorModeKey.NIGHT_SOFT -> ColorMatrixColorFilter(NIGHT_SOFT)
-        ColorModeKey.GRAY -> ColorMatrixColorFilter(GRAY)
-        ColorModeKey.SEPIA -> ColorMatrixColorFilter(SEPIA)
-        ColorModeKey.BROWN -> ColorMatrixColorFilter(BROWN)
-        ColorModeKey.CONTRAST -> ColorMatrixColorFilter(CONTRAST)
+    /** 每种模式的"基础"矩阵（null = 不处理）。墨水屏模式在它之上再叠加灰度/对比度。 */
+    private val matrices: Map<ColorModeKey, ColorMatrix?> = mapOf(
+        ColorModeKey.NORMAL to null,
+        ColorModeKey.NIGHT to NIGHT,
+        ColorModeKey.NIGHT_SOFT to NIGHT_SOFT,
+        ColorModeKey.GRAY to GRAY,
+        ColorModeKey.SEPIA to SEPIA,
+        ColorModeKey.BROWN to BROWN,
+        ColorModeKey.CONTRAST to CONTRAST,
+    )
+
+    // 预先建好，绘制时直接取，避免每帧 new 一个 ColorFilter。
+    // PageView 用引用比较判断要不要更新 Paint，所以这里必须是稳定实例。
+    private var normalCache: Map<ColorModeKey, ColorFilter?> = buildCache(null)
+    private var einkCache: Map<ColorModeKey, ColorFilter?> = normalCache
+
+    // ---------------- 水墨屏 ----------------
+
+    @Volatile
+    var eink: Boolean = false
+        private set
+
+    /** 0 = 柔和，1 = 标准，2 = 高对比 */
+    @Volatile
+    var einkContrast: Int = 1
+        private set
+
+    /**
+     * 开关水墨屏 / 改对比度后重建滤镜。
+     * 墨水屏只有 16 级灰：浅灰纸面和淡墨容易糊成一片，所以给三档对比度，
+     * 缩放中心固定在 128（纸和字两端不会被压死）。
+     */
+    fun updateEink(on: Boolean, contrast: Int) {
+        eink = on
+        einkContrast = contrast.coerceIn(0, 2)
+        if (on) {
+            val gain = when (einkContrast) {
+                0 -> 1.00f
+                2 -> 1.38f
+                else -> 1.16f
+            }
+            einkCache = buildCache(gain)
+        }
     }
 
-    // 预先建好，绘制时直接取，避免每帧 new 一个 ColorFilter
-    private val cache: Map<ColorModeKey, ColorFilter?> =
-        ColorModeKey.values().associateWith { build(it) }
+    private fun buildCache(einkGain: Float?): Map<ColorModeKey, ColorFilter?> =
+        ColorModeKey.values().associateWith { key ->
+            val base = matrices[key]
+            val m = when {
+                einkGain == null -> base
+                base == null -> einkMatrix(einkGain)
+                else -> ColorMatrix(base).apply { postConcat(einkMatrix(einkGain)) }
+            }
+            m?.let { ColorMatrixColorFilter(it) }
+        }
 
-    fun filter(mode: ColorModeKey): ColorFilter? = cache[mode]
+    private fun einkMatrix(gain: Float): ColorMatrix {
+        val offset = 128f * (1f - gain)
+        return ColorMatrix(
+            floatArrayOf(
+                gain, 0f, 0f, 0f, offset,
+                0f, gain, 0f, 0f, offset,
+                0f, 0f, gain, 0f, offset,
+                0f, 0f, 0f, 1f, 0f,
+            )
+        ).apply { setSaturation(0f) }
+    }
+
+    fun filter(mode: ColorModeKey): ColorFilter? = if (eink) einkCache[mode] else normalCache[mode]
 
     /** 页面之外的背景色，跟模式匹配，避免露出突兀的边 */
-    fun background(mode: ColorModeKey): Int = when (mode) {
-        ColorModeKey.NORMAL -> 0xFF1B1B1B.toInt()
-        ColorModeKey.NIGHT -> 0xFF000000.toInt()
-        ColorModeKey.NIGHT_SOFT -> 0xFF393939.toInt()
-        ColorModeKey.GRAY -> 0xFF000000.toInt()
-        ColorModeKey.SEPIA -> 0xFF26201A.toInt()
-        ColorModeKey.BROWN -> 0xFF3A2817.toInt()
-        ColorModeKey.CONTRAST -> 0xFF000000.toInt()
+    fun background(mode: ColorModeKey): Int = when {
+        // 墨水屏用白底：深色底在墨水屏上是一整块"黑"，残影更明显
+        eink -> 0xFFFFFFFF.toInt()
+        mode == ColorModeKey.NORMAL -> 0xFF1B1B1B.toInt()
+        mode == ColorModeKey.NIGHT -> 0xFF000000.toInt()
+        mode == ColorModeKey.NIGHT_SOFT -> 0xFF393939.toInt()
+        mode == ColorModeKey.GRAY -> 0xFF000000.toInt()
+        mode == ColorModeKey.SEPIA -> 0xFF26201A.toInt()
+        mode == ColorModeKey.BROWN -> 0xFF3A2817.toInt()
+        else -> 0xFF000000.toInt()
     }
 }
