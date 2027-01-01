@@ -34,36 +34,50 @@
         android:textSize="16sp"
         app:cornerRadius="14dp" />
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="26dp"
-        android:text="@string/recent"
-        android:textColor="?attr/colorOnSurfaceVariant"
-        android:textSize="13sp" />
-
-    <FrameLayout
+    <!-- 我的收藏 + 最近打开 两个分区共用一条列表：可以一起滚，分区标题跟着走 -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/homeList"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
-        android:layout_weight="1">
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:paddingBottom="6dp" />
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/recentList"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:overScrollMode="never" />
+    <!-- 批量删除时才出现的底栏 -->
+    <LinearLayout
+        android:id="@+id/batchBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
 
         <TextView
-            android:id="@+id/tvEmpty"
-            android:layout_width="match_parent"
+            android:id="@+id/btnSelectAll"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
-            android:lineSpacingExtra="4dp"
-            android:text="@string/recent_empty"
-            android:textColor="?attr/colorOnSurfaceVariant"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:padding="10dp"
+            android:text="全选"
+            android:textColor="?attr/colorPrimary"
             android:textSize="14sp" />
-    </FrameLayout>
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBatchDelete"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="删除" />
+    </LinearLayout>
 
 </LinearLayout>

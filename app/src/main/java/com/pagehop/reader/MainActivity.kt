@@ -9,6 +9,8 @@ import android.provider.OpenableColumns
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,7 +27,14 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
-    private val adapter = RecentAdapter()
+    private val adapter = HomeAdapter()
+
+    private var favorites: List<RecentEntry> = emptyList()
+    private var recents: List<RecentEntry> = emptyList()
+
+    /** 最近打开的批量管理模式；收藏区不受影响 */
+    private var selecting = false
+    private val selected = linkedSetOf<String>()
 
     private val pickPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         onPicked(uri)
@@ -40,8 +49,8 @@ class MainActivity : AppCompatActivity() {
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
-        b.recentList.layoutManager = LinearLayoutManager(this)
-        b.recentList.adapter = adapter
+        b.homeList.layoutManager = LinearLayoutManager(this)
+        b.homeList.adapter = adapter
 
         b.btnOpen.setOnClickListener { pickPdf.launch(arrayOf("application/pdf")) }
         b.btnOpen.setOnLongClickListener {
@@ -49,6 +58,8 @@ class MainActivity : AppCompatActivity() {
             pickAny.launch(arrayOf("*/*"))
             true
         }
+        b.btnSelectAll.setOnClickListener { toggleSelectAll() }
+        b.btnBatchDelete.setOnClickListener { confirmBatchDelete() }
 
         checkCrashLog()
 
@@ -129,7 +140,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshRecent()
+        refreshHome()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -138,10 +149,14 @@ class MainActivity : AppCompatActivity() {
         openFromView(intent)
     }
 
-    private fun refreshRecent() {
-        val list = Store.recent(this)
-        adapter.submit(list)
-        b.tvEmpty.isVisible = list.isEmpty()
+    /** 批量管理时按返回键先退出选择，而不是直接离开首页 */
+    override fun onBackPressed() {
+        if (selecting) {
+            exitSelection()
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     private fun onPicked(uri: Uri?) {
@@ -180,48 +195,275 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private inner class RecentAdapter : RecyclerView.Adapter<RecentAdapter.VH>() {
+    // ---------------- 首页（我的收藏 + 最近打开） ----------------
 
-        private var items: List<RecentEntry> = emptyList()
+    private sealed interface Row {
+        data object FavHeader : Row
+        data object FavEmpty : Row
+        data class Fav(val e: RecentEntry) : Row
+        data object RecentHeader : Row
+        data object RecentEmpty : Row
+        data class Rec(val e: RecentEntry) : Row
+    }
 
-        fun submit(list: List<RecentEntry>) {
-            items = list
+    private fun refreshHome() {
+        favorites = Store.favorites(this)
+        recents = Store.recent(this)
+        if (selecting) {
+            // 回来时列表可能变了：把已经不存在的选中项清掉
+            val alive = recents.map { it.uri }.toSet()
+            selected.retainAll(alive)
+            if (recents.isEmpty()) selecting = false
+        }
+        render()
+    }
+
+    /** 把两份列表拍平成首页的行：我的收藏分区 → 最近打开分区 */
+    private fun render() {
+        val rows = ArrayList<Row>()
+        rows += Row.FavHeader
+        if (favorites.isEmpty()) rows += Row.FavEmpty else favorites.forEach { rows += Row.Fav(it) }
+        rows += Row.RecentHeader
+        if (recents.isEmpty()) rows += Row.RecentEmpty else recents.forEach { rows += Row.Rec(it) }
+        adapter.submit(rows)
+
+        b.batchBar.isVisible = selecting
+        val allSelected = recents.isNotEmpty() && selected.size == recents.size
+        b.btnSelectAll.text = if (allSelected) "取消全选" else "全选"
+        b.btnBatchDelete.isEnabled = selected.isNotEmpty()
+        b.btnBatchDelete.text = if (selected.isEmpty()) "删除" else "删除 (${selected.size})"
+    }
+
+    private fun openEntry(e: RecentEntry) {
+        val uri = Uri.parse(e.uri)
+        if (canRead(uri)) openReader(uri, e.name) else askReauthorize(uri, e.name)
+    }
+
+    // ---------------- 最近打开：批量选择 / 删除 ----------------
+
+    private fun enterSelection(preselect: String?) {
+        selecting = true
+        selected.clear()
+        if (preselect != null) selected.add(preselect)
+        render()
+    }
+
+    private fun exitSelection() {
+        selecting = false
+        selected.clear()
+        render()
+    }
+
+    private fun toggleSelection(uri: String) {
+        if (!selected.remove(uri)) selected.add(uri)
+        render()
+    }
+
+    private fun toggleSelectAll() {
+        if (recents.isNotEmpty() && selected.size == recents.size) {
+            selected.clear()
+        } else {
+            selected.clear()
+            recents.forEach { selected.add(it.uri) }
+        }
+        render()
+    }
+
+    private fun confirmBatchDelete() {
+        val n = selected.size
+        if (n == 0) return
+        AlertDialog.Builder(this)
+            .setTitle("删除选中的 $n 项？")
+            .setMessage(
+                "只从「最近打开」里移除，不会删除 PDF 文件本身。\n\n" +
+                    "已收藏的书仍保留在「我的收藏」里；未收藏的书会连同阅读进度、批注一起清掉。",
+            )
+            .setPositiveButton("删除") { _, _ ->
+                Store.removeRecentBatch(this, selected.toList())
+                exitSelection()
+                refreshHome()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    // ---------------- 我的收藏：从最近打开里勾选 ----------------
+
+    private fun showFavoritesDialog() {
+        val favUris = favorites.map { it.uri }.toSet()
+        // 能勾选的主要是「最近打开」；已经收藏、但不在最近里的也列出来，方便取消收藏
+        val entries = ArrayList<RecentEntry>()
+        entries += recents
+        favorites.forEach { f -> if (entries.none { it.uri == f.uri }) entries += f }
+        if (entries.isEmpty()) {
+            Toast.makeText(this, "最近打开是空的，先打开一个 PDF 吧", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 用自带的 CheckBox 列表（AlertDialog 的 setMultiChoiceItems 在 Material3 主题下
+        // 和 setMessage 一起用时不显示列表项，所以自己搭视图）
+        val box = layoutInflater.inflate(R.layout.dialog_favorites, null)
+        val rowsBox = box.findViewById<LinearLayout>(R.id.favRows)
+        val boxes = ArrayList<CheckBox>()
+        entries.forEach { e ->
+            val cb = CheckBox(this).apply {
+                text = e.name
+                isChecked = e.uri in favUris
+                tag = e.uri
+                val pad = (12 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad, pad, pad)
+            }
+            boxes += cb
+            rowsBox.addView(cb)
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("添加我的收藏")
+            .setView(box)
+            .setPositiveButton("确定", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val checked = boxes.associate { it.tag as String to it.isChecked }
+                // 原来就在收藏里的保持原顺序；新勾选的按最近打开的先后追加在末尾
+                val result = ArrayList<RecentEntry>()
+                favorites.forEach { f ->
+                    if (checked[f.uri] == true) result.add(f)
+                }
+                entries.forEach { e ->
+                    if (checked[e.uri] == true && result.none { it.uri == e.uri }) result.add(e)
+                }
+                Store.setFavorites(this, result)
+                dlg.dismiss()
+                refreshHome()
+            }
+        }
+        dlg.show()
+    }
+
+    private fun confirmRemoveFavorite(e: RecentEntry) {
+        AlertDialog.Builder(this)
+            .setMessage("把「${e.name}」移出收藏？\n（不会从最近打开里删除，也不会删除文件）")
+            .setPositiveButton("移出") { _, _ ->
+                Store.setFavorites(this, Store.favorites(this).filter { it.uri != e.uri })
+                refreshHome()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    // ---------------- 列表适配器 ----------------
+
+    private inner class HomeAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+        private var rows: List<Row> = emptyList()
+
+        fun submit(list: List<Row>) {
+            rows = list
             notifyDataSetChanged()
         }
 
-        inner class VH(val root: View) : RecyclerView.ViewHolder(root) {
-            val name: TextView = root.findViewById(R.id.tvName)
-            val progress: TextView = root.findViewById(R.id.tvProgress)
+        override fun getItemCount(): Int = rows.size
+
+        override fun getItemViewType(position: Int): Int = when (rows[position]) {
+            Row.FavHeader, Row.RecentHeader -> TYPE_HEADER
+            Row.FavEmpty, Row.RecentEmpty -> TYPE_HINT
+            is Row.Fav, is Row.Rec -> TYPE_ITEM
         }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val v = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_recent, parent, false)
-            return VH(v)
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val inflater = LayoutInflater.from(parent.context)
+            return when (viewType) {
+                TYPE_HEADER -> HeaderVH(inflater.inflate(R.layout.item_section_header, parent, false))
+                TYPE_HINT -> HintVH(inflater.inflate(R.layout.item_home_hint, parent, false))
+                else -> ItemVH(inflater.inflate(R.layout.item_recent, parent, false))
+            }
         }
 
-        override fun getItemCount(): Int = items.size
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            when (val row = rows[position]) {
+                Row.FavHeader -> (holder as HeaderVH).bind("我的收藏", "添加收藏") {
+                    if (!selecting) showFavoritesDialog()
+                }
 
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            val e = items[position]
-            holder.name.text = e.name
+                Row.RecentHeader -> (holder as HeaderVH).bind(
+                    "最近打开",
+                    when {
+                        selecting -> "取消"
+                        recents.isEmpty() -> null
+                        else -> "批量管理"
+                    },
+                ) {
+                    if (selecting) exitSelection() else enterSelection(null)
+                }
+
+                Row.FavEmpty -> (holder as HintVH).bind("还没有收藏。点右上角「添加收藏」，从最近打开里勾选。")
+                Row.RecentEmpty -> (holder as HintVH).bind("还没有打开过文件\n点上面的按钮选一个 PDF")
+                is Row.Fav -> (holder as ItemVH).bind(row.e, favorite = true)
+                is Row.Rec -> (holder as ItemVH).bind(row.e, favorite = false)
+            }
+        }
+    }
+
+    private inner class HeaderVH(root: View) : RecyclerView.ViewHolder(root) {
+        private val tvSection: TextView = root.findViewById(R.id.tvSection)
+        private val btnAction: TextView = root.findViewById(R.id.btnSectionAction)
+
+        fun bind(title: String, action: String?, onAction: () -> Unit) {
+            tvSection.text = title
+            btnAction.isVisible = action != null
+            if (action != null) {
+                btnAction.text = action
+                btnAction.setOnClickListener { onAction() }
+            } else {
+                btnAction.setOnClickListener(null)
+            }
+        }
+    }
+
+    private inner class HintVH(root: View) : RecyclerView.ViewHolder(root) {
+        private val tvHint: TextView = root.findViewById(R.id.tvHint)
+
+        fun bind(text: String) {
+            tvHint.text = text
+        }
+    }
+
+    private inner class ItemVH(root: View) : RecyclerView.ViewHolder(root) {
+        val name: TextView = root.findViewById(R.id.tvName)
+        val progress: TextView = root.findViewById(R.id.tvProgress)
+        val cb: CheckBox = root.findViewById(R.id.cbSelect)
+        val badge: TextView = root.findViewById(R.id.tvBadge)
+
+        fun bind(e: RecentEntry, favorite: Boolean) {
+            name.text = e.name
             val pct = if (e.total > 0) ((e.page + 1) * 100 / e.total) else 0
-            holder.progress.text = "第 ${e.page + 1} 页 / 共 ${e.total} 页 · $pct%"
-            holder.root.setOnClickListener {
-                val uri = Uri.parse(e.uri)
-                if (canRead(uri)) openReader(uri, e.name) else askReauthorize(uri, e.name)
-            }
-            holder.root.setOnLongClickListener {
-                AlertDialog.Builder(this@MainActivity)
-                    .setMessage("从列表中移除「${e.name}」？\n（不会删除文件本身）")
-                    .setPositiveButton("移除") { _, _ ->
-                        Store.removeRecent(this@MainActivity, e.uri)
-                        refreshRecent()
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
-                true
+            progress.text = "第 ${e.page + 1} 页 / 共 ${e.total} 页 · $pct%"
+            badge.isVisible = favorite
+            if (favorite) {
+                // 批量管理模式只作用于「最近打开」，收藏项这时点了不动作
+                cb.isVisible = false
+                itemView.setOnClickListener { if (!selecting) openEntry(e) }
+                itemView.setOnLongClickListener {
+                    if (!selecting) confirmRemoveFavorite(e)
+                    true
+                }
+            } else {
+                cb.isVisible = selecting
+                cb.isChecked = e.uri in selected
+                itemView.setOnClickListener {
+                    if (selecting) toggleSelection(e.uri) else openEntry(e)
+                }
+                itemView.setOnLongClickListener {
+                    if (!selecting) enterSelection(e.uri)
+                    true
+                }
             }
         }
+    }
+
+    companion object {
+        private const val TYPE_HEADER = 0
+        private const val TYPE_ITEM = 1
+        private const val TYPE_HINT = 2
     }
 }

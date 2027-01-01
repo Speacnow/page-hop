@@ -12,6 +12,7 @@ import java.security.MessageDigest
 object Store {
 
     private const val RECENT_FILE = "_recent.json"
+    private const val FAV_FILE = "_favorites.json"
     private const val MAX_RECENT = 30
 
     fun idFor(uri: String): String {
@@ -26,6 +27,8 @@ object Store {
         File(booksDir(ctx), "${idFor(uri)}.json")
 
     private fun recentFile(ctx: Context): File = File(booksDir(ctx), RECENT_FILE)
+
+    private fun favFile(ctx: Context): File = File(booksDir(ctx), FAV_FILE)
 
     private fun atomicWrite(file: File, text: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
@@ -172,14 +175,82 @@ object Store {
     fun touchRecent(ctx: Context, uri: String, name: String, page: Int, total: Int) {
         val list = recent(ctx)
         list.removeAll { it.uri == uri }
-        list.add(0, RecentEntry(uri, name, page, total, System.currentTimeMillis()))
+        val now = System.currentTimeMillis()
+        list.add(0, RecentEntry(uri, name, page, total, now))
         saveRecent(ctx, list)
+        // 收藏里的同一本书跟着更新页码/总页数（不改变它在收藏里的位置）
+        val fav = favorites(ctx)
+        if (fav.any { it.uri == uri }) {
+            val updated = fav.map {
+                if (it.uri == uri) RecentEntry(uri, name, page, total, now) else it
+            }
+            setFavorites(ctx, updated)
+        }
     }
 
     fun removeRecent(ctx: Context, uri: String) {
         val list = recent(ctx)
         list.removeAll { it.uri == uri }
         saveRecent(ctx, list)
-        runCatching { stateFile(ctx, uri).delete() }
+        // 还在收藏里的书不能清状态：收藏列表显示的页码、批注都来自这份文件
+        if (favorites(ctx).none { it.uri == uri }) {
+            runCatching { stateFile(ctx, uri).delete() }
+        }
+    }
+
+    /** 批量移除最近打开；仍在收藏里的书保留它的阅读状态 */
+    fun removeRecentBatch(ctx: Context, uris: Collection<String>) {
+        val set = uris.toSet()
+        if (set.isEmpty()) return
+        val list = recent(ctx)
+        list.removeAll { it.uri in set }
+        saveRecent(ctx, list)
+        val keep = favorites(ctx).map { it.uri }.toSet()
+        set.filter { it !in keep }.forEach { uri ->
+            runCatching { stateFile(ctx, uri).delete() }
+        }
+    }
+
+    // ---------------- 我的收藏 ----------------
+    // 单独存一份而不是在最近打开上加个标志：最近打开只留 30 条，收藏不该被顶掉；
+    // 从最近打开里删除一项时，收藏仍然保留。打开书时两边同步最新页码。
+
+    fun favorites(ctx: Context): MutableList<RecentEntry> {
+        val list = mutableListOf<RecentEntry>()
+        val f = favFile(ctx)
+        if (!f.exists()) return list
+        try {
+            val arr = JSONArray(f.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    RecentEntry(
+                        uri = o.getString("uri"),
+                        name = o.optString("name", "PDF"),
+                        page = o.optInt("page", 0),
+                        total = o.optInt("total", 0),
+                        updatedAt = o.optLong("ts", 0L),
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            // ignore
+        }
+        return list
+    }
+
+    fun setFavorites(ctx: Context, list: List<RecentEntry>) {
+        try {
+            val arr = JSONArray()
+            list.forEach { e ->
+                arr.put(JSONObject().apply {
+                    put("uri", e.uri); put("name", e.name)
+                    put("page", e.page); put("total", e.total); put("ts", e.updatedAt)
+                })
+            }
+            atomicWrite(favFile(ctx), arr.toString())
+        } catch (e: Exception) {
+            // ignore
+        }
     }
 }

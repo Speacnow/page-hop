@@ -587,6 +587,13 @@ pdfium 的两个尺寸接口语义不一样：
 
 注释里写的「不续读上次那本」只是不自动续读，不是不打开这份文件——两件事之前被写成了一个条件。
 
+### 首页：「我的收藏」与「最近打开」批量删除（v0.11.64）
+
+- **收藏单独存一份** `files/books/_favorites.json`（`Store.favorites` / `setFavorites`），不是给最近打开加个标志：`_recent.json` 有 30 条上限、新书会把它顶掉，收藏不该被顶掉；从最近打开删掉一条时，收藏也仍然保留。旧数据零迁移。`touchRecent` 时顺带把收藏里同一 `uri` 的页码 / 总页数更新成最新，但不改收藏顺序。
+- **批量删除只动记录，不删 PDF 文件**：`removeRecentBatch(ctx, uris)` 把选中的从 `_recent.json` 移除；对应的阅读状态 `books/<md5(uri)>.json` 只删不在收藏里的那些——收藏卡片上的进度、批注都读自这个文件，删了收藏就变空壳。确认框里把这条规则写清楚（「未收藏的书连同阅读进度、批注一起清掉」）。原来的单条 `removeRecent` 也改成同样的规则。
+- **首页布局**是一张 RecyclerView，把两个分区拍平成行：`我的收藏` 标题（右侧「添加收藏」）→ 收藏项（带 ★ 角标）或空提示 → `最近打开` 标题（右侧「批量管理」）→ 最近项或空提示。批量模式只作用于「最近打开」那几行：每行左侧出现 CheckBox（整行点按也可切换，CheckBox 本身不可点），收藏行不出复选框；底部出现操作条「全选 / 取消全选」+「删除 (n)」（n=0 时禁用）；按返回键先退出选择而不是退出应用。长按最近项直接进入选择模式并选中它；长按收藏项弹「移出收藏」确认。
+- **添加收藏对话框**：自绘 `res/layout/dialog_favorites.xml`（提示文字 + 一列 CheckBox），候选 = 所有「最近打开」+ 已收藏但不在最近里的（方便取消收藏），进入时按当前收藏预勾选。确定时原来就在收藏里的保持原顺序、新勾的按最近打开的顺序追加在末尾；取消勾选即移出收藏。踩坑：`AlertDialog.Builder.setMessage()` 和 `setMultiChoiceItems()` 一起用在 `Theme.Material3` 下实测**列表项不显示**（只剩标题 / 正文 / 按钮），所以不用系统的多选列表，自己搭 CheckBox 行；确认按钮在 `setOnShowListener` 里挂 `OnClickListener`，点完读取勾选状态后再 `dismiss()`。
+
 ### 批注模式下捏不动（v0.3.3）
 
 `PageView` 按下时 `requestDisallowInterceptTouchEvent(true)` 独占手势（写字时不能让列表把事件抢走），这个独占会持续到抬手，于是第二根手指落下时 `ACTION_POINTER_DOWN` 根本传不到 `ZoomFrame`，双指基准 `span0` 一直是 0，后续每帧 MOVE 都被挡掉。
@@ -613,6 +620,7 @@ pdfium 的两个尺寸接口语义不一样：
 - `BookState`：页码、颜色模式、裁边开关与留白、每页裁边框、高亮、笔迹、书签、文字批注
 - 笔迹用 Ramer–Douglas–Peucker 抽稀后存成 `"x,y;x,y;…"`，坐标是**页面比例**，换分辨率不失真
 - 写盘先写 `.tmp` 再 rename（`atomicWrite`），避免写一半断电把状态写坏
+- 列表索引另存：`books/_recent.json`（最近打开，最多 30 条，每条 `uri/name/page/total/ts`）与 `books/_favorites.json`（我的收藏，同结构，不设上限，独立于最近打开）
 - 进度在 `onPause` 就落盘：等到 `onStop` 时窗口已经收缩，列表会发出一次"回到第 0 项"的滚动事件，存下来就成了第 1 页
 - 另一类是**应用级偏好**，不进 `books/*.json`，而是 `shared_prefs/ui.xml`（`UiPrefs`）：配色、透明度、缩略图列数、翻页重叠、提示线样式、快捷角在左还是在右、笔迹粗细……一句话区分：**跟着书走的进 JSON，跟着人走的进 ui.xml**
 
