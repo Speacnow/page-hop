@@ -63,8 +63,8 @@ class MainActivity : AppCompatActivity() {
                 if (selecting) {
                     selecting = false
                     selected.clear()
-                    refreshHome()
                 }
+                refreshHome()
                 updateTabs()
             }
         })
@@ -80,6 +80,7 @@ class MainActivity : AppCompatActivity() {
         }
         b.btnSelectAll.setOnClickListener { toggleSelectAll() }
         b.btnBatchFav.setOnClickListener { favoriteSelected() }
+        b.btnBatchUnfav.setOnClickListener { confirmBatchRemoveFavorite() }
         b.btnBatchDelete.setOnClickListener { confirmBatchDelete() }
 
         updateTabs()
@@ -215,37 +216,51 @@ class MainActivity : AppCompatActivity() {
     private fun refreshHome() {
         favorites = Store.favorites(this)
         recents = Store.recent(this)
+        val favMode = page == PAGE_FAVORITE
+        val list = if (favMode) favorites else recents
         if (selecting) {
-            // 回来时列表可能变了：把已经不存在的选中项清掉
-            val alive = recents.map { it.uri }.toSet()
+            // 回来时列表可能变了：把不在这页列表里的选中项清掉
+            val alive = list.map { it.uri }.toSet()
             selected.retainAll(alive)
-            if (recents.isEmpty()) selecting = false
+            if (list.isEmpty()) selecting = false
         }
         recentAdapter.submit(
             items = recents,
-            header = if (selecting) "已选 ${selected.size} 项" else null,
-            action = if (selecting) "取消" else null,
+            header = if (selecting && !favMode) "已选 ${selected.size} 项" else null,
+            action = if (selecting && !favMode) "取消" else null,
             emptyText = "还没有打开过文件\n点上面的按钮选一个 PDF",
         )
         favAdapter.submit(
             items = favorites,
-            header = "长按某一项可移出收藏",
-            action = null,
+            header = when {
+                selecting && favMode -> "已选 ${selected.size} 项"
+                favorites.isNotEmpty() -> "长按某一项可移出收藏"
+                else -> null
+            },
+            action = if (selecting && favMode) "取消" else null,
             emptyText = "还没有收藏\n在「最近打开」里长按一本书，再点「收藏」",
         )
         b.batchBar.isVisible = selecting
-        val allSelected = recents.isNotEmpty() && selected.size == recents.size
+        val n = selected.size
+        val allSelected = list.isNotEmpty() && selected.size == list.size
         b.btnSelectAll.text = if (allSelected) "取消全选" else "全选"
-        b.btnBatchFav.isEnabled = selected.isNotEmpty()
-        b.btnBatchFav.text = if (selected.isEmpty()) "收藏" else "收藏 (${selected.size})"
-        b.btnBatchDelete.isEnabled = selected.isNotEmpty()
-        b.btnBatchDelete.text = if (selected.isEmpty()) "删除" else "删除 (${selected.size})"
+        // 最近打开页：收藏 / 删除；我的收藏页：移出收藏
+        b.btnBatchFav.isVisible = !favMode
+        b.btnBatchDelete.isVisible = !favMode
+        b.btnBatchUnfav.isVisible = favMode
+        b.btnBatchFav.isEnabled = n > 0
+        b.btnBatchFav.text = if (n == 0) "收藏" else "收藏 ($n)"
+        b.btnBatchDelete.isEnabled = n > 0
+        b.btnBatchDelete.text = if (n == 0) "删除" else "删除 ($n)"
+        b.btnBatchUnfav.isEnabled = n > 0
+        b.btnBatchUnfav.text = if (n == 0) "移出收藏" else "移出收藏 ($n)"
     }
 
     private fun selectPage(target: Int) {
         if (target == page) return
         if (selecting) exitSelection()
         page = target
+        refreshHome()
         b.pager.smoothScrollToPosition(target)
         updateTabs()
     }
@@ -302,11 +317,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleSelectAll() {
-        if (recents.isNotEmpty() && selected.size == recents.size) {
+        val list = if (page == PAGE_FAVORITE) favorites else recents
+        if (list.isNotEmpty() && selected.size == list.size) {
             selected.clear()
         } else {
             selected.clear()
-            recents.forEach { selected.add(it.uri) }
+            list.forEach { selected.add(it.uri) }
         }
         refreshHome()
     }
@@ -329,12 +345,18 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun confirmRemoveFavorite(e: RecentEntry) {
+    /** 我的收藏：长按进入多选后，把选中的书批量移出收藏（只动收藏列表，不删记录/文件） */
+    private fun confirmBatchRemoveFavorite() {
+        val n = selected.size
+        if (n == 0) return
         AlertDialog.Builder(this)
-            .setMessage("把「${e.name}」移出收藏？\n（不会从最近打开里删除，也不会删除文件）")
-            .setPositiveButton("移出") { _, _ ->
-                Store.setFavorites(this, Store.favorites(this).filter { it.uri != e.uri })
+            .setTitle("把选中的 $n 项移出收藏？")
+            .setMessage("只移出「我的收藏」，不会从最近打开里删除，也不会删除文件。")
+            .setPositiveButton("移出收藏") { _, _ ->
+                Store.setFavorites(this, Store.favorites(this).filter { it.uri !in selected })
+                exitSelection()
                 refreshHome()
+                Toast.makeText(this, "已移出 $n 项", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("取消", null)
             .show()
@@ -407,7 +429,7 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             when (holder) {
                 is HeaderVH -> holder.bind(header ?: "", action) {
-                    if (!favorite && selecting) exitSelection()
+                    if (selecting) exitSelection()
                 }
                 is HintVH -> holder.bind(emptyText)
                 is ItemVH -> holder.bind(items[position - headerCount], favorite)
@@ -450,24 +472,16 @@ class MainActivity : AppCompatActivity() {
             val pct = if (e.total > 0) ((e.page + 1) * 100 / e.total) else 0
             progress.text = "第 ${e.page + 1} 页 / 共 ${e.total} 页 · $pct%"
             badge.isVisible = favorite
-            if (favorite) {
-                // 收藏面板：点开阅读，长按移出收藏
-                cb.isVisible = false
-                itemView.setOnClickListener { if (!selecting) openEntry(e) }
-                itemView.setOnLongClickListener {
-                    if (!selecting) confirmRemoveFavorite(e)
-                    true
-                }
-            } else {
-                cb.isVisible = selecting
-                cb.isChecked = e.uri in selected
-                itemView.setOnClickListener {
-                    if (selecting) toggleSelection(e.uri) else openEntry(e)
-                }
-                itemView.setOnLongClickListener {
-                    if (selecting) toggleSelection(e.uri) else enterSelection(e.uri)
-                    true
-                }
+            // 当前页处于多选时：每行出复选框，整行点按切换选中；否则点按打开、长按进入多选
+            val selectingHere = selecting && (favorite == (page == PAGE_FAVORITE))
+            cb.isVisible = selectingHere
+            cb.isChecked = e.uri in selected
+            itemView.setOnClickListener {
+                if (selectingHere) toggleSelection(e.uri) else openEntry(e)
+            }
+            itemView.setOnLongClickListener {
+                if (selectingHere) toggleSelection(e.uri) else enterSelection(e.uri)
+                true
             }
         }
     }

@@ -148,6 +148,15 @@
             android:text="收藏" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBatchUnfav"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:text="移出收藏"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnBatchDelete"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
