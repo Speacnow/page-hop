@@ -579,6 +579,14 @@ pdfium 的两个尺寸接口语义不一样：
 
 教训：**改包名 = 换一个应用**，除了 `filesDir` 要搬，URI 授权也得重新谈一次。
 
+### 从文件管理器点 PDF 只看到书架（v0.11.63）
+
+`AndroidManifest.xml` 把 `VIEW / application/pdf` 挂在 `MainActivity` 上，所以外部点 PDF 确实会进 PageHop——但 `MainActivity` 只在 `onNewIntent()` 里处理 `ACTION_VIEW`（应用已经在前台、页面在书架上时才会走到）。冷启动走的是 `onCreate()`，那里只写了「`intent.action != ACTION_VIEW` 才续读上次那本」，等于把外部文件这一支直接跳过了，于是停在书架。
+
+修法：抽出 `openFromView(intent)`，`onCreate` 和 `onNewIntent` 都调用它——是 `ACTION_VIEW` 且带 `data` 就直接 `openReader(uri, displayName(uri))`，不再停在书架、也不换成上次那本；顺手尝试一次 `takePersistableUriPermission`（文件管理器给的授权通常是一次性的，能持久化就持久化，失败不影响本次打开）。
+
+注释里写的「不续读上次那本」只是不自动续读，不是不打开这份文件——两件事之前被写成了一个条件。
+
 ### 批注模式下捏不动（v0.3.3）
 
 `PageView` 按下时 `requestDisallowInterceptTouchEvent(true)` 独占手势（写字时不能让列表把事件抢走），这个独占会持续到抬手，于是第二根手指落下时 `ACTION_POINTER_DOWN` 根本传不到 `ZoomFrame`，双指基准 `span0` 一直是 0，后续每帧 MOVE 都被挡掉。

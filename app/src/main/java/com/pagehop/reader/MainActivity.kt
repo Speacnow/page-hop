@@ -54,10 +54,26 @@ class MainActivity : AppCompatActivity() {
 
         // 冷启动直接续读上次那本书（页码由 ReaderActivity 从 Store 里恢复）。
         // savedInstanceState != null 说明是转屏/被系统重建，不该再弹一次阅读器；
-        // ACTION_VIEW 说明是外部拿文件过来打开，优先打开那个文件。
-        if (savedInstanceState == null && intent?.action != Intent.ACTION_VIEW) {
+        // ACTION_VIEW 说明是外部拿文件过来打开（文件管理器 / 其他应用的「打开方式」），
+        // 直接打开它给的那份 PDF，不要停在书架，也不要换成上次读的那本。
+        if (savedInstanceState == null && !openFromView(intent)) {
             openLastBook()
         }
+    }
+
+    /**
+     * 外部应用通过 ACTION_VIEW 递过来一份文件：直接进阅读器。
+     * 返回 true 表示这次启动就是来打开外部文件的（已处理，不再续读上次那本）。
+     */
+    private fun openFromView(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_VIEW) return false
+        val uri = intent.data ?: return false
+        // 文件管理器给的通常是临时授权，能持久化就持久化（不能也不影响这次打开）
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        openReader(uri, displayName(uri))
+        return true
     }
 
     /** 续读：上次看的那本书还能读就直接进阅读器，读不了就安静留在书库 */
@@ -119,9 +135,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == Intent.ACTION_VIEW) {
-            intent.data?.let { openReader(it, displayName(it)) }
-        }
+        openFromView(intent)
     }
 
     private fun refreshRecent() {
