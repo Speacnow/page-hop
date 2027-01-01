@@ -1,6 +1,5 @@
 package com.pagehop.reader
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
@@ -10,7 +9,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +16,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.pagehop.reader.data.RecentEntry
 import com.pagehop.reader.data.Store
@@ -27,30 +26,51 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
-    private val adapter = HomeAdapter()
+
+    private val recentAdapter = EntryAdapter(favorite = false)
+    private val favAdapter = EntryAdapter(favorite = true)
+    private val snap = PagerSnapHelper()
 
     private var favorites: List<RecentEntry> = emptyList()
     private var recents: List<RecentEntry> = emptyList()
 
-    /** 最近打开的批量管理模式；收藏区不受影响 */
+    /** 当前面板：0 = 最近打开（默认），1 = 我的收藏 */
+    private var page = PAGE_RECENT
+
+    /** 「最近打开」的批量管理模式（只在左页出现） */
     private var selecting = false
     private val selected = linkedSetOf<String>()
 
-    private val pickPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        onPicked(uri)
-    }
-
-    private val pickAny = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        onPicked(uri)
-    }
+    private val pickPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> onPicked(uri) }
+    private val pickAny = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> onPicked(uri) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
-        b.homeList.layoutManager = LinearLayoutManager(this)
-        b.homeList.adapter = adapter
+        b.pager.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        b.pager.adapter = PagerAdapter()
+        snap.attachToRecyclerView(b.pager)
+        b.pager.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState != RecyclerView.SCROLL_STATE_IDLE) return
+                val v = snap.findSnapView(recyclerView.layoutManager) ?: return
+                val pos = recyclerView.getChildAdapterPosition(v)
+                if (pos == RecyclerView.NO_POSITION || pos == page) return
+                page = pos
+                // 滑到收藏页就退出批量选择，免得那边还挂着删除条
+                if (selecting) {
+                    selecting = false
+                    selected.clear()
+                    refreshHome()
+                }
+                updateTabs()
+            }
+        })
+
+        b.tabRecent.setOnClickListener { selectPage(PAGE_RECENT) }
+        b.tabFav.setOnClickListener { selectPage(PAGE_FAVORITE) }
 
         b.btnOpen.setOnClickListener { pickPdf.launch(arrayOf("application/pdf")) }
         b.btnOpen.setOnLongClickListener {
@@ -61,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         b.btnSelectAll.setOnClickListener { toggleSelectAll() }
         b.btnBatchDelete.setOnClickListener { confirmBatchDelete() }
 
+        updateTabs()
         checkCrashLog()
 
         // 冷启动直接续读上次那本书（页码由 ReaderActivity 从 Store 里恢复）。
@@ -79,7 +100,6 @@ class MainActivity : AppCompatActivity() {
     private fun openFromView(intent: Intent?): Boolean {
         if (intent?.action != Intent.ACTION_VIEW) return false
         val uri = intent.data ?: return false
-        // 文件管理器给的通常是临时授权，能持久化就持久化（不能也不影响这次打开）
         runCatching {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -131,7 +151,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage(text.take(3000))
             .setPositiveButton("复制错误信息") { _, _ ->
                 val cm = getSystemService(ClipboardManager::class.java)
-                cm.setPrimaryClip(ClipData.newPlainText("crash", text))
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", text))
                 Toast.makeText(this, "已复制，粘贴到对话里发我", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("忽略", null)
@@ -150,22 +170,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 批量管理时按返回键先退出选择，而不是直接离开首页 */
+    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (selecting) {
-            exitSelection()
-            return
-        }
-        @Suppress("DEPRECATION")
-        super.onBackPressed()
+        if (selecting) exitSelection()
+        else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     private fun onPicked(uri: Uri?) {
         if (uri == null) return
         runCatching {
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         openReader(uri, displayName(uri))
     }
@@ -195,16 +209,7 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    // ---------------- 首页（我的收藏 + 最近打开） ----------------
-
-    private sealed interface Row {
-        data object FavHeader : Row
-        data object FavEmpty : Row
-        data class Fav(val e: RecentEntry) : Row
-        data object RecentHeader : Row
-        data object RecentEmpty : Row
-        data class Rec(val e: RecentEntry) : Row
-    }
+    // ---------------- 首页：最近打开（左） / 我的收藏（右），左右滑动切换 ----------------
 
     private fun refreshHome() {
         favorites = Store.favorites(this)
@@ -215,18 +220,22 @@ class MainActivity : AppCompatActivity() {
             selected.retainAll(alive)
             if (recents.isEmpty()) selecting = false
         }
-        render()
-    }
-
-    /** 把两份列表拍平成首页的行：我的收藏分区 → 最近打开分区 */
-    private fun render() {
-        val rows = ArrayList<Row>()
-        rows += Row.FavHeader
-        if (favorites.isEmpty()) rows += Row.FavEmpty else favorites.forEach { rows += Row.Fav(it) }
-        rows += Row.RecentHeader
-        if (recents.isEmpty()) rows += Row.RecentEmpty else recents.forEach { rows += Row.Rec(it) }
-        adapter.submit(rows)
-
+        recentAdapter.submit(
+            items = recents,
+            header = "长按某一项可收藏",
+            action = when {
+                selecting -> "取消"
+                recents.isEmpty() -> null
+                else -> "批量管理"
+            },
+            emptyText = "还没有打开过文件\n点上面的按钮选一个 PDF",
+        )
+        favAdapter.submit(
+            items = favorites,
+            header = "长按某一项可移出收藏",
+            action = null,
+            emptyText = "还没有收藏\n在「最近打开」里长按一本书，再点「收藏」",
+        )
         b.batchBar.isVisible = selecting
         val allSelected = recents.isNotEmpty() && selected.size == recents.size
         b.btnSelectAll.text = if (allSelected) "取消全选" else "全选"
@@ -234,29 +243,65 @@ class MainActivity : AppCompatActivity() {
         b.btnBatchDelete.text = if (selected.isEmpty()) "删除" else "删除 (${selected.size})"
     }
 
+    private fun selectPage(target: Int) {
+        if (target == page) return
+        if (selecting) exitSelection()
+        page = target
+        b.pager.smoothScrollToPosition(target)
+        updateTabs()
+    }
+
+    private fun updateTabs() {
+        val rec = page == PAGE_RECENT
+        b.tvTabRecent.isSelected = rec
+        b.tvTabFav.isSelected = !rec
+        b.indRecent.isVisible = rec
+        b.indFav.isVisible = !rec
+    }
+
     private fun openEntry(e: RecentEntry) {
         val uri = Uri.parse(e.uri)
         if (canRead(uri)) openReader(uri, e.name) else askReauthorize(uri, e.name)
     }
 
-    // ---------------- 最近打开：批量选择 / 删除 ----------------
+    // ---------------- 最近打开：长按 → 收藏 / 批量删除 ----------------
+
+    private fun showFavoriteDialog(e: RecentEntry) {
+        val isFav = favorites.any { it.uri == e.uri }
+        AlertDialog.Builder(this)
+            .setTitle(e.name)
+            .setMessage(if (isFav) "已在「我的收藏」里" else "加入「我的收藏」？")
+            .setPositiveButton(if (isFav) "移出收藏" else "收藏") { _, _ ->
+                val cur = Store.favorites(this)
+                if (isFav) {
+                    Store.setFavorites(this, cur.filter { it.uri != e.uri })
+                } else if (cur.none { it.uri == e.uri }) {
+                    // 新收藏放最前面；已收藏过的书在 touchRecent 里只更新页码进度，不改顺序
+                    cur.add(0, e)
+                    Store.setFavorites(this, cur.toList())
+                }
+                refreshHome()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
 
     private fun enterSelection(preselect: String?) {
         selecting = true
         selected.clear()
         if (preselect != null) selected.add(preselect)
-        render()
+        refreshHome()
     }
 
     private fun exitSelection() {
         selecting = false
         selected.clear()
-        render()
+        refreshHome()
     }
 
     private fun toggleSelection(uri: String) {
         if (!selected.remove(uri)) selected.add(uri)
-        render()
+        refreshHome()
     }
 
     private fun toggleSelectAll() {
@@ -266,7 +311,7 @@ class MainActivity : AppCompatActivity() {
             selected.clear()
             recents.forEach { selected.add(it.uri) }
         }
-        render()
+        refreshHome()
     }
 
     private fun confirmBatchDelete() {
@@ -287,59 +332,6 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ---------------- 我的收藏：从最近打开里勾选 ----------------
-
-    private fun showFavoritesDialog() {
-        val favUris = favorites.map { it.uri }.toSet()
-        // 能勾选的主要是「最近打开」；已经收藏、但不在最近里的也列出来，方便取消收藏
-        val entries = ArrayList<RecentEntry>()
-        entries += recents
-        favorites.forEach { f -> if (entries.none { it.uri == f.uri }) entries += f }
-        if (entries.isEmpty()) {
-            Toast.makeText(this, "最近打开是空的，先打开一个 PDF 吧", Toast.LENGTH_SHORT).show()
-            return
-        }
-        // 用自带的 CheckBox 列表（AlertDialog 的 setMultiChoiceItems 在 Material3 主题下
-        // 和 setMessage 一起用时不显示列表项，所以自己搭视图）
-        val box = layoutInflater.inflate(R.layout.dialog_favorites, null)
-        val rowsBox = box.findViewById<LinearLayout>(R.id.favRows)
-        val boxes = ArrayList<CheckBox>()
-        entries.forEach { e ->
-            val cb = CheckBox(this).apply {
-                text = e.name
-                isChecked = e.uri in favUris
-                tag = e.uri
-                val pad = (12 * resources.displayMetrics.density).toInt()
-                setPadding(pad, pad, pad, pad)
-            }
-            boxes += cb
-            rowsBox.addView(cb)
-        }
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("添加我的收藏")
-            .setView(box)
-            .setPositiveButton("确定", null)
-            .setNegativeButton("取消", null)
-            .create()
-        dlg.setOnShowListener {
-            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val checked = boxes.associate { it.tag as String to it.isChecked }
-                // 原来就在收藏里的保持原顺序；新勾选的按最近打开的先后追加在末尾
-                val result = ArrayList<RecentEntry>()
-                favorites.forEach { f ->
-                    if (checked[f.uri] == true) result.add(f)
-                }
-                entries.forEach { e ->
-                    if (checked[e.uri] == true && result.none { it.uri == e.uri }) result.add(e)
-                }
-                Store.setFavorites(this, result)
-                dlg.dismiss()
-                refreshHome()
-            }
-        }
-        dlg.show()
-    }
-
     private fun confirmRemoveFavorite(e: RecentEntry) {
         AlertDialog.Builder(this)
             .setMessage("把「${e.name}」移出收藏？\n（不会从最近打开里删除，也不会删除文件）")
@@ -351,23 +343,57 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ---------------- 列表适配器 ----------------
+    // ---------------- 分页容器（左右滑） ----------------
 
-    private inner class HomeAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    private inner class PagerAdapter : RecyclerView.Adapter<PageVH>() {
+        override fun getItemCount(): Int = 2
 
-        private var rows: List<Row> = emptyList()
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageVH {
+            val rv = RecyclerView(parent.context).apply {
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT,
+                    RecyclerView.LayoutParams.MATCH_PARENT,
+                )
+                layoutManager = LinearLayoutManager(parent.context)
+                clipToPadding = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                setPadding(0, 0, 0, dp(6))
+            }
+            return PageVH(rv)
+        }
 
-        fun submit(list: List<Row>) {
-            rows = list
+        override fun onBindViewHolder(holder: PageVH, position: Int) {
+            holder.list.adapter = if (position == PAGE_RECENT) recentAdapter else favAdapter
+        }
+    }
+
+    private class PageVH(val list: RecyclerView) : RecyclerView.ViewHolder(list)
+
+    // ---------------- 每一页里的竖向列表 ----------------
+
+    private inner class EntryAdapter(private val favorite: Boolean) :
+        RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+        private var items: List<RecentEntry> = emptyList()
+        private var header: String = ""
+        private var action: String? = null
+        private var emptyText: String = ""
+
+        fun submit(items: List<RecentEntry>, header: String, action: String?, emptyText: String) {
+            this.items = items
+            this.header = header
+            this.action = action
+            this.emptyText = emptyText
+            @Suppress("NotifyDataSetChanged")
             notifyDataSetChanged()
         }
 
-        override fun getItemCount(): Int = rows.size
+        override fun getItemCount(): Int = if (items.isEmpty()) 1 else items.size + 1
 
-        override fun getItemViewType(position: Int): Int = when (rows[position]) {
-            Row.FavHeader, Row.RecentHeader -> TYPE_HEADER
-            Row.FavEmpty, Row.RecentEmpty -> TYPE_HINT
-            is Row.Fav, is Row.Rec -> TYPE_ITEM
+        override fun getItemViewType(position: Int): Int = when {
+            items.isEmpty() -> TYPE_HINT
+            position == 0 -> TYPE_HEADER
+            else -> TYPE_ITEM
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -380,26 +406,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            when (val row = rows[position]) {
-                Row.FavHeader -> (holder as HeaderVH).bind("我的收藏", "添加收藏") {
-                    if (!selecting) showFavoritesDialog()
+            when (holder) {
+                is HeaderVH -> holder.bind(header, action) {
+                    if (!favorite) {
+                        if (selecting) exitSelection() else enterSelection(null)
+                    }
                 }
-
-                Row.RecentHeader -> (holder as HeaderVH).bind(
-                    "最近打开",
-                    when {
-                        selecting -> "取消"
-                        recents.isEmpty() -> null
-                        else -> "批量管理"
-                    },
-                ) {
-                    if (selecting) exitSelection() else enterSelection(null)
-                }
-
-                Row.FavEmpty -> (holder as HintVH).bind("还没有收藏。点右上角「添加收藏」，从最近打开里勾选。")
-                Row.RecentEmpty -> (holder as HintVH).bind("还没有打开过文件\n点上面的按钮选一个 PDF")
-                is Row.Fav -> (holder as ItemVH).bind(row.e, favorite = true)
-                is Row.Rec -> (holder as ItemVH).bind(row.e, favorite = false)
+                is HintVH -> holder.bind(emptyText)
+                is ItemVH -> holder.bind(items[position - 1], favorite)
             }
         }
     }
@@ -429,10 +443,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private inner class ItemVH(root: View) : RecyclerView.ViewHolder(root) {
-        val name: TextView = root.findViewById(R.id.tvName)
-        val progress: TextView = root.findViewById(R.id.tvProgress)
-        val cb: CheckBox = root.findViewById(R.id.cbSelect)
-        val badge: TextView = root.findViewById(R.id.tvBadge)
+        private val name: TextView = root.findViewById(R.id.tvName)
+        private val progress: TextView = root.findViewById(R.id.tvProgress)
+        private val cb: CheckBox = root.findViewById(R.id.cbSelect)
+        private val badge: TextView = root.findViewById(R.id.tvBadge)
 
         fun bind(e: RecentEntry, favorite: Boolean) {
             name.text = e.name
@@ -440,7 +454,7 @@ class MainActivity : AppCompatActivity() {
             progress.text = "第 ${e.page + 1} 页 / 共 ${e.total} 页 · $pct%"
             badge.isVisible = favorite
             if (favorite) {
-                // 批量管理模式只作用于「最近打开」，收藏项这时点了不动作
+                // 收藏面板：点开阅读，长按移出收藏
                 cb.isVisible = false
                 itemView.setOnClickListener { if (!selecting) openEntry(e) }
                 itemView.setOnLongClickListener {
@@ -454,14 +468,18 @@ class MainActivity : AppCompatActivity() {
                     if (selecting) toggleSelection(e.uri) else openEntry(e)
                 }
                 itemView.setOnLongClickListener {
-                    if (!selecting) enterSelection(e.uri)
+                    if (selecting) toggleSelection(e.uri) else showFavoriteDialog(e)
                     true
                 }
             }
         }
     }
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
     companion object {
+        private const val PAGE_RECENT = 0
+        private const val PAGE_FAVORITE = 1
         private const val TYPE_HEADER = 0
         private const val TYPE_ITEM = 1
         private const val TYPE_HINT = 2
