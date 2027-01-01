@@ -29,8 +29,11 @@
 ## 二、架构总览
 
 ```
-MainActivity            书库：最近打开、选文件、崩溃日志
-   └── ReaderActivity   阅读器（约 2600 行，全部交互都在这里）
+LauncherActivity        桌面入口（透明中转）：外部 VIEW → 直接开阅读器；自己启动 → 最近里第一本可读的书 → 阅读器，否则空首页
+   ├── EmptyHomeActivity  一本都没读过时的空首页：房子图标 +「打开 PDF」
+   ├── MainActivity       书库（只是书库，不再自动跳阅读页）：最近打开 / 我的收藏、长按多选、崩溃日志
+   │     └── ReaderActivity（书库点开书后退出书库，任务栈只剩阅读器）
+   └── ReaderActivity   阅读器（约 2600 行，全部交互都在这里）；左上角房子图标 = 回到书库
           ├── PageAdapter / PageView     一页一张位图，自己画（Binder 里不给 ImageView）
           ├── ZoomFrame                  手势：缩放 / 平移，夹在 RecyclerView 外层
           ├── RenderEngine               所有渲染串行在这一个线程
@@ -39,6 +42,8 @@ MainActivity            书库：最近打开、选文件、崩溃日志
           ├── CropDetector / CropMath    找正文框 → 按留白外扩
           ├── ColorModes                 主题 = 一个 ColorMatrix，绘制期生效
           ├── PageHistory                前进 / 后退 的栈
+          ├── PdfUris                    uri 可读性 / 持久化授权 / 显示名
+          ├── CrashReport                 上次崩溃日志（首页弹出）
           └── Store                      filesDir/books/*.json
 ```
 
@@ -587,13 +592,18 @@ pdfium 的两个尺寸接口语义不一样：
 
 注释里写的「不续读上次那本」只是不自动续读，不是不打开这份文件——两件事之前被写成了一个条件。
 
-### 首页：「我的收藏」与「最近打开」批量删除（v0.11.64；v0.11.65 改为左右面板；v0.11.66 改为长按进多选；v0.11.67 收藏页也支持多选批量移出）
+> v0.11.68 起 `VIEW` 过滤器搬到了新的 `LauncherActivity`（透明入口），`MainActivity` 不再是启动入口也不再处理外部打开；`openFromView` 的角色由 `LauncherActivity.onCreate` 的 ACTION_VIEW 分支 + `go(ReaderActivity, uri, name)` 接替。点击外部 PDF → Launcher（无界面）→ Reader（CLEAR_TASK）→ 返回直接回原来的文件管理器。
+
+### 首页：「我的收藏」与「最近打开」批量删除（v0.11.64；v0.11.65 改为左右面板；v0.11.66 改为长按进多选；v0.11.67 收藏页也支持多选批量移出；v0.11.68 长按控件移到行尾/底部且首页直达阅读页）
 
 - **收藏单独存一份** `files/books/_favorites.json`（`Store.favorites` / `setFavorites`），不是给最近打开加个标志：`_recent.json` 有 30 条上限、新书会把它顶掉，收藏不该被顶掉；从最近打开删掉一条时，收藏也仍然保留。旧数据零迁移。`touchRecent` 时顺带把收藏里同一 `uri` 的页码 / 总页数更新成最新，但不改收藏顺序。
 - **批量删除只动记录，不删 PDF 文件**：`removeRecentBatch(ctx, uris)` 把选中的从 `_recent.json` 移除；对应的阅读状态 `books/<md5(uri)>.json` 只删不在收藏里的那些——收藏卡片上的进度、批注都读自这个文件，删了收藏就变空壳。确认框里把这条规则写清楚（「未收藏的书连同阅读进度、批注一起清掉」）。原来的单条 `removeRecent` 也改成同样的规则。
 - **左右面板（v0.11.65）**：首页不再是一列竖着堆两个分区，而是横向分页：左页「最近打开」（默认）、右页「我的收藏」，列表上左右滑动翻页，顶部两个页签（选中项文字变亮 + 下方 3dp 指示条）也能点着切。没有引入 ViewPager2 依赖，直接用 `RecyclerView` + `LinearLayoutManager(HORIZONTAL)` + `PagerSnapHelper`，两页各嵌一个竖向 `RecyclerView`（各自一个 `EntryAdapter`）；`onScrollStateChanged` 到 IDLE 时用 `snap.findSnapView` 取当前页更新页签。切页时若正在批量选择，自动退出选择（批量操作只属于最近打开）。
 - **长按进入多选，收藏与删除并排（v0.11.66）**：去掉了「添加收藏」按钮、`dialog_favorites.xml`，也去掉了最近打开页头部的「批量管理」按钮和「长按某一项可收藏」提示行。现在在「最近打开」里长按某一项 → 直接进入多选模式（该项被选中）：每项左侧出现 CheckBox（整行点按切换选中，CheckBox 本身不可点），页头显示「已选 n 项」+「取消」；底部操作条 = 「全选 / 取消全选」+「收藏 (n)」+「删除 (n)」，n=0 时两个按钮禁用。点「收藏 (n)」：`favoriteSelected()` 把选中的书按最近打开的顺序放到收藏列表最前面，已有收藏保持在后，退出选择并 Toast「已收藏 k 项」（k 为新增数量；全已收藏则提示「选中的都已在收藏里」）。点「删除 (n)」：仍弹确认框，走 `Store.removeRecentBatch`。按返回键或滑到收藏页会退出选择。
 - **我的收藏页多选批量移出（v0.11.67）**：多选状态是「当前页 + selecting + selected」这一套：在「我的收藏」里长按某一项同样进入多选（该项勾选，出复选框，顶部「已选 n 项」+「取消」）；两页的 `EntryAdapter` 各自按 `favorite == (page == PAGE_FAVORITE)` 决定是否显示复选框与按行切换选中。底部操作条按当前页切换：最近打开 →「全选 / 取消全选」+「收藏 (n)」+「删除 (n)」；我的收藏 →「全选 / 取消全选」+「移出收藏 (n)」（隐藏另外两个按钮）。点「移出收藏 (n)」弹确认框（只移出收藏、不动最近打开与文件），确认后 `Store.setFavorites` 过滤掉选中项并退出多选、Toast「已移出 n 项」。切页/返回/点「取消」都会退出多选；`toggleSelectAll()` 与 `refreshHome()` 的全选/计数都按当前页的列表来算。收藏面板未多选时头部仍显示「长按某一项可移出收藏」，两页空态各有提示文案（item_home_hint）。
+- **零位移多选（v0.11.68）**：复选框从行首移到**行尾**（`item_recent.xml` 里 `cbSelect` 放在标题/进度块之后、`marginStart=6dp`），并且 `minHeight=0dp`、`minWidth=0dp`——默认 CheckBox 的 48dp 最小高度比两行文字（约 43dp）高，会把行撑高、`gravity=center_vertical` 又把文字往下顶，长按瞬间整页跳一下。归零后行高由文字块决定，列表 x/y/高度与原布局完全一致，只是文字右边界为复选框让出 100px。原来的「已选 n 项」页头提示行删掉，改成底部操作条上方一行（`tvSelectedCount` + `btnCancelSelect` 取消）；底部操作条共两行：第一行已选数量/取消，第二行全选/取消全选 + 收藏(n) 或 移出收藏(n) + 删除(n)。两页共用这套布局，收藏卡片保留行首 ★（所以收藏页文字前有星标、复选框也在行尾）。
+- **首页直达阅读页（v0.11.68）**：`AndroidManifest.xml` 的 MAIN/LAUNCHER 入口改为 `LauncherActivity`（透明、`noHistory`、`Theme.PageHop.Launcher`）；`MainActivity` 去掉 `VIEW` 过滤器、不再是启动入口，只是纯书库（`exported=false`）。`LauncherActivity` 的分工：带 `ACTION_VIEW` 的 data → 进 `ReaderActivity`（外部打开永远优先，冷热启动都一样）；自己启动 → 遍历 `Store.recent(this)`，选**第一本 `PdfUris.canRead` 的**书直接进 `ReaderActivity`（`NEW_TASK|CLEAR_TASK`）——有些来源给的 content URI 授权不可持久化（比如 Files 里点下载目录的 PDF，DownloadsProvider 给的是 `content://…/document/raw:…`，重装/清数据后权限丢失），跳过读不到的、别让用户对着空首页；全部都读不到时——没有记录 → `EmptyHomeActivity`（深色空首页：左上房子 `btnLibrary` + 中央 `btnOpenPdf`），有记录但都不可读 → `MainActivity`（书库，可点着重授权）。`EmptyHomeActivity.onPicked` 拿权限后开阅读器并 `finish()`，任务栈只剩阅读器。
+- **房子图标 = 书库（v0.11.68）**：阅读器左上角原先的返回箭头换成房子（`R.drawable.ic_home`，`contentDescription="书库"`），点它 `openLibrary()` → `startActivity(MainActivity)`：书库是叠在阅读页上的一层，按返回键回到刚才的阅读页（不是退出应用）；「更多」菜单里的「回到书库」也走同一个方法。反过来从书库 `openReader()` 加 `FLAG_ACTIVITY_NEW_TASK or FLAG_ACTIVITY_CLEAR_TASK`：书库自身退出，任务栈只剩新阅读器，返回键回到打开书库之前的应用。首页启动（无书库参与）时任务只有阅读器（或空首页），返回直接退出。首次运行提示 Toast、崩溃日志 `CrashReport.showIfAny` 在阅读器 `onCreate` 和空首页里弹。
 
 ### 批注模式下捏不动（v0.3.3）
 

@@ -23,6 +23,9 @@
     <string name="crop_pad">留白：%1$s%%</string>
     <string name="crop_pad_hint" formatted="false">留白越大，正文离屏幕边缘越远（推荐 2%–3%）</string>
     <string name="back">返回</string>
+    <string name="home_library">书库</string>
+    <string name="empty_home_title">还没有打开 PDF</string>
+    <string name="empty_home_sub">点左上角的房子图标进入书库，\n可以找到最近打开和收藏</string>
     <string name="color_normal">正常</string>
     <string name="color_night">夜间</string>
     <string name="color_night_soft">夜间柔和</string>

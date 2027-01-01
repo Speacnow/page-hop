@@ -12,16 +12,6 @@
     android:paddingEnd="14dp"
     android:paddingBottom="12dp">
 
-    <!-- 批量管理时的多选框（不可单独点，点整行切换选中） -->
-    <CheckBox
-        android:id="@+id/cbSelect"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="4dp"
-        android:clickable="false"
-        android:focusable="false"
-        android:visibility="gone" />
-
     <!-- 收藏项前面的星标 -->
     <TextView
         android:id="@+id/tvBadge"
@@ -56,5 +46,18 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="12sp" />
     </LinearLayout>
+
+    <!-- 多选时的复选框放在行尾；minWidth/minHeight 归零，免得它把行撑高让列表跳动。
+         不可单独点，点整行切换选中 -->
+    <CheckBox
+        android:id="@+id/cbSelect"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:clickable="false"
+        android:focusable="false"
+        android:minHeight="0dp"
+        android:minWidth="0dp"
+        android:visibility="gone" />
 
 </LinearLayout>

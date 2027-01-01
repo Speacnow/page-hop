@@ -31,7 +31,7 @@ $adb = Join-Path $sdk 'platform-tools\adb.exe'
 $emu = Join-Path $sdk 'emulator\emulator.exe'
 $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
 $pkg = 'com.pagehop.reader'
-$act = "$pkg/.MainActivity"
+$act = "$pkg/.LauncherActivity"
 $shots = Join-Path $root 'shots'
 if (-not (Test-Path $shots)) { New-Item -ItemType Directory -Path $shots | Out-Null }
 if (-not (Test-Path $adb)) { Write-Host "adb not found: $adb" -ForegroundColor Red; exit 1 }

@@ -12,6 +12,13 @@
         <item name="colorOnPrimary">@color/brand_on</item>
     </style>
 
+    <!-- 透明中转页：只负责选去哪个首页，自己不出界面也不带转场动画 -->
+    <style name="Theme.PageHop.Launcher" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <!-- 设置整页：跟阅读器一样深色底，避免打开时白底闪一下 -->
     <style name="Theme.PageHop.Settings" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowBackground">@color/reader_bg</item>

@@ -25,10 +25,23 @@
             android:exported="false"
             android:theme="@style/Theme.PageHop.Settings" />
 
+        <!-- 空首页：一个能读的 PDF 都没有时显示 -->
+        <activity
+            android:name=".EmptyHomeActivity"
+            android:exported="false"
+            android:theme="@style/Theme.PageHop.Reader" />
+
+        <!-- 书库页（最近打开 / 我的收藏）：只在首页点左上角房子图标进入，不对外暴露 -->
         <activity
             android:name=".MainActivity"
+            android:exported="false" />
+
+        <!-- 透明中转页：桌面图标和外部「打开方式」都从这里分流到阅读页 / 空首页，自己立刻 finish -->
+        <activity
+            android:name=".LauncherActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:noHistory="true"
+            android:theme="@style/Theme.PageHop.Launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

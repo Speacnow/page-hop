@@ -1,4 +1,4 @@
-﻿# 一键编译 + 安装 + 启动到已连接的手机
+# 一键编译 + 安装 + 启动到已连接的手机
 #
 #   .\deploy.ps1              编译、安装、启动
 #   .\deploy.ps1 -NoBuild     直接用上次的 APK（跳过编译，快一点）
@@ -76,7 +76,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "== 启动 ==" -ForegroundColor Cyan
-& $adb @sArg shell am start -n com.pagehop.reader/.MainActivity 2>$null | Out-Null
+& $adb @sArg shell am start -n com.pagehop.reader/.LauncherActivity 2>$null | Out-Null
 
 if ($Log) {
     Write-Host "== 日志 (Ctrl+C 退出) ==" -ForegroundColor Cyan

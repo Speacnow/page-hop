@@ -1,10 +1,8 @@
 package com.pagehop.reader
 
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -21,8 +19,14 @@ import androidx.recyclerview.widget.RecyclerView
 import com.pagehop.reader.data.RecentEntry
 import com.pagehop.reader.data.Store
 import com.pagehop.reader.databinding.ActivityMainBinding
-import java.io.File
 
+/**
+ * 书库页：左右两块面板 —— 「最近打开」（默认，左）和「我的收藏」（右）。
+ *
+ * 它不再是启动页：首页是阅读页（或没有 PDF 时的空首页），
+ * 只能在首页左上角的房子图标进来。从书库打开一本书后会清空任务栈并退出本页，
+ * 让任务栈里只剩新的阅读页（返回键直接退出）。
+ */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
@@ -37,7 +41,7 @@ class MainActivity : AppCompatActivity() {
     /** 当前面板：0 = 最近打开（默认），1 = 我的收藏 */
     private var page = PAGE_RECENT
 
-    /** 「最近打开」的批量管理模式（只在左页出现） */
+    /** 多选模式（当前页签内生效；切页自动退出） */
     private var selecting = false
     private val selected = linkedSetOf<String>()
 
@@ -59,7 +63,7 @@ class MainActivity : AppCompatActivity() {
                 val pos = recyclerView.getChildAdapterPosition(v)
                 if (pos == RecyclerView.NO_POSITION || pos == page) return
                 page = pos
-                // 滑到收藏页就退出批量选择，免得那边还挂着删除条
+                // 滑到另一页就退出多选，免得底部还挂着上一页的选择条
                 if (selecting) {
                     selecting = false
                     selected.clear()
@@ -79,52 +83,13 @@ class MainActivity : AppCompatActivity() {
             true
         }
         b.btnSelectAll.setOnClickListener { toggleSelectAll() }
+        b.btnCancelSelect.setOnClickListener { exitSelection() }
         b.btnBatchFav.setOnClickListener { favoriteSelected() }
         b.btnBatchUnfav.setOnClickListener { confirmBatchRemoveFavorite() }
         b.btnBatchDelete.setOnClickListener { confirmBatchDelete() }
 
         updateTabs()
-        checkCrashLog()
-
-        // 冷启动直接续读上次那本书（页码由 ReaderActivity 从 Store 里恢复）。
-        // savedInstanceState != null 说明是转屏/被系统重建，不该再弹一次阅读器；
-        // ACTION_VIEW 说明是外部拿文件过来打开（文件管理器 / 其他应用的「打开方式」），
-        // 直接打开它给的那份 PDF，不要停在书架，也不要换成上次读的那本。
-        if (savedInstanceState == null && !openFromView(intent)) {
-            openLastBook()
-        }
     }
-
-    /**
-     * 外部应用通过 ACTION_VIEW 递过来一份文件：直接进阅读器。
-     * 返回 true 表示这次启动就是来打开外部文件的（已处理，不再续读上次那本）。
-     */
-    private fun openFromView(intent: Intent?): Boolean {
-        if (intent?.action != Intent.ACTION_VIEW) return false
-        val uri = intent.data ?: return false
-        runCatching {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        openReader(uri, displayName(uri))
-        return true
-    }
-
-    /** 续读：上次看的那本书还能读就直接进阅读器，读不了就安静留在书库 */
-    private fun openLastBook() {
-        val last = Store.recent(this).firstOrNull() ?: return
-        val uri = Uri.parse(last.uri)
-        if (!canRead(uri)) return
-        openReader(uri, last.name)
-    }
-
-    /**
-     * 这个 URI 现在还能不能读。
-     * 换包名（PageFlow → PageHop）之后，系统保存的 URI 授权是按包名记的，
-     * 老授权不会继承过来，所以这里会返回 false —— 需要用户重新选一次文件。
-     */
-    private fun canRead(uri: Uri): Boolean = runCatching {
-        contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
-    }.getOrDefault(false)
 
     /** 授权失效时给一条明确出路，而不是点一下直接"打不开这个文件" */
     private fun askReauthorize(uri: Uri, name: String) {
@@ -141,37 +106,12 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** 上次崩溃了就把堆栈弹出来，方便一键复制反馈 */
-    private fun checkCrashLog() {
-        val f = File(filesDir, App.CRASH_FILE)
-        if (!f.exists()) return
-        val text = runCatching { f.readText() }.getOrNull().orEmpty()
-        runCatching { f.delete() }
-        if (text.isBlank()) return
-        AlertDialog.Builder(this)
-            .setTitle("上次运行时出错了")
-            .setMessage(text.take(3000))
-            .setPositiveButton("复制错误信息") { _, _ ->
-                val cm = getSystemService(ClipboardManager::class.java)
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", text))
-                Toast.makeText(this, "已复制，粘贴到对话里发我", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("忽略", null)
-            .show()
-    }
-
     override fun onResume() {
         super.onResume()
         refreshHome()
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        openFromView(intent)
-    }
-
-    /** 批量管理时按返回键先退出选择，而不是直接离开首页 */
+    /** 多选时按返回键先退出选择，而不是直接离开书库 */
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (selecting) exitSelection()
@@ -180,38 +120,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun onPicked(uri: Uri?) {
         if (uri == null) return
-        runCatching {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        openReader(uri, displayName(uri))
+        PdfUris.takeReadPermission(this, uri)
+        openReader(uri, PdfUris.displayName(this, uri))
     }
 
-    private fun displayName(uri: Uri): String {
-        var name = uri.lastPathSegment ?: "PDF"
-        try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { c ->
-                    if (c.moveToFirst() && c.columnCount > 0) {
-                        val v = c.getString(0)
-                        if (!v.isNullOrBlank()) name = v
-                    }
-                }
-        } catch (e: Exception) {
-            // 用 fallback
-        }
-        return name
-    }
-
+    /**
+     * 从书库打开一本书：书库本身退出，任务栈清空后只留新的阅读页，
+     * 所以在阅读页按返回键是直接退出应用，不会又回到书库。
+     */
     private fun openReader(uri: Uri, name: String) {
         startActivity(
             Intent(this, ReaderActivity::class.java).apply {
                 data = uri
                 putExtra(ReaderActivity.EXTRA_NAME, name)
-            }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            },
         )
+        finish()
     }
 
-    // ---------------- 首页：最近打开（左） / 我的收藏（右），左右滑动切换 ----------------
+    // ---------------- 书库：最近打开（左） / 我的收藏（右），左右滑动切换 ----------------
 
     private fun refreshHome() {
         favorites = Store.favorites(this)
@@ -226,23 +154,19 @@ class MainActivity : AppCompatActivity() {
         }
         recentAdapter.submit(
             items = recents,
-            header = if (selecting && !favMode) "已选 ${selected.size} 项" else null,
-            action = if (selecting && !favMode) "取消" else null,
+            header = null,
             emptyText = "还没有打开过文件\n点上面的按钮选一个 PDF",
         )
         favAdapter.submit(
             items = favorites,
-            header = when {
-                selecting && favMode -> "已选 ${selected.size} 项"
-                favorites.isNotEmpty() -> "长按某一项可移出收藏"
-                else -> null
-            },
-            action = if (selecting && favMode) "取消" else null,
+            // 收藏页的提示行恒定不动：多选时也不换成「已选 n 项」，否则整页列表会往下跳
+            header = if (favorites.isNotEmpty()) "长按某一项可移出收藏" else null,
             emptyText = "还没有收藏\n在「最近打开」里长按一本书，再点「收藏」",
         )
         b.batchBar.isVisible = selecting
         val n = selected.size
-        val allSelected = list.isNotEmpty() && selected.size == list.size
+        val allSelected = list.isNotEmpty() && n == list.size
+        b.tvSelectedCount.text = "已选 $n 项"
         b.btnSelectAll.text = if (allSelected) "取消全选" else "全选"
         // 最近打开页：收藏 / 删除；我的收藏页：移出收藏
         b.btnBatchFav.isVisible = !favMode
@@ -275,7 +199,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openEntry(e: RecentEntry) {
         val uri = Uri.parse(e.uri)
-        if (canRead(uri)) openReader(uri, e.name) else askReauthorize(uri, e.name)
+        if (PdfUris.canRead(this, uri)) openReader(uri, e.name) else askReauthorize(uri, e.name)
     }
 
     // ---------------- 最近打开：长按 → 收藏 / 批量删除 ----------------
@@ -395,13 +319,11 @@ class MainActivity : AppCompatActivity() {
 
         private var items: List<RecentEntry> = emptyList()
         private var header: String? = null
-        private var action: String? = null
         private var emptyText: String = ""
 
-        fun submit(items: List<RecentEntry>, header: String?, action: String?, emptyText: String) {
+        fun submit(items: List<RecentEntry>, header: String?, emptyText: String) {
             this.items = items
             this.header = header
-            this.action = action
             this.emptyText = emptyText
             @Suppress("NotifyDataSetChanged")
             notifyDataSetChanged()
@@ -428,9 +350,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             when (holder) {
-                is HeaderVH -> holder.bind(header ?: "", action) {
-                    if (selecting) exitSelection()
-                }
+                is HeaderVH -> holder.bind(header ?: "")
                 is HintVH -> holder.bind(emptyText)
                 is ItemVH -> holder.bind(items[position - headerCount], favorite)
             }
@@ -439,17 +359,9 @@ class MainActivity : AppCompatActivity() {
 
     private inner class HeaderVH(root: View) : RecyclerView.ViewHolder(root) {
         private val tvSection: TextView = root.findViewById(R.id.tvSection)
-        private val btnAction: TextView = root.findViewById(R.id.btnSectionAction)
 
-        fun bind(title: String, action: String?, onAction: () -> Unit) {
+        fun bind(title: String) {
             tvSection.text = title
-            btnAction.isVisible = action != null
-            if (action != null) {
-                btnAction.text = action
-                btnAction.setOnClickListener { onAction() }
-            } else {
-                btnAction.setOnClickListener(null)
-            }
         }
     }
 
@@ -472,7 +384,7 @@ class MainActivity : AppCompatActivity() {
             val pct = if (e.total > 0) ((e.page + 1) * 100 / e.total) else 0
             progress.text = "第 ${e.page + 1} 页 / 共 ${e.total} 页 · $pct%"
             badge.isVisible = favorite
-            // 当前页处于多选时：每行出复选框，整行点按切换选中；否则点按打开、长按进入多选
+            // 当前页处于多选时：每行末尾出复选框，整行点按切换选中；否则点按打开、长按进入多选
             val selectingHere = selecting && (favorite == (page == PAGE_FAVORITE))
             cb.isVisible = selectingHere
             cb.isChecked = e.uri in selected

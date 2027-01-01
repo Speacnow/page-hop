@@ -144,6 +144,7 @@ class ReaderActivity : AppCompatActivity() {
         applyRotation()
         b = ActivityReaderBinding.inflate(layoutInflater)
         setContentView(b.root)
+        CrashReport.showIfAny(this)
         // 常驻 120Hz：系统默认把普通应用压在 60Hz，不主动要的话滑动明显更顿。
         // 这台机器上用 preferredRefreshRate 就能稳定锁在 120Hz。
         runCatching {
@@ -169,6 +170,8 @@ class ReaderActivity : AppCompatActivity() {
                 getString(R.string.error_open, e.message ?: e.javaClass.simpleName),
                 Toast.LENGTH_LONG,
             ).show()
+            // 阅读页是首页：打不开就别把用户晾在桌面，退回书库挑别的
+            startActivity(Intent(this, MainActivity::class.java))
             finish()
             return
         }
@@ -177,6 +180,7 @@ class ReaderActivity : AppCompatActivity() {
         if (doc.pageCount <= 0) {
             Toast.makeText(this, getString(R.string.error_open, "没有页面"), Toast.LENGTH_LONG).show()
             runCatching { doc.close() }
+            startActivity(Intent(this, MainActivity::class.java))
             finish()
             return
         }
@@ -187,7 +191,8 @@ class ReaderActivity : AppCompatActivity() {
         currentPage = state.page.coerceIn(0, doc.pageCount - 1)
         history.reset(currentPage)
 
-        b.btnBack.setOnClickListener { finish() }
+        // 左上角小房子：进书库（书库压在阅读页上面，按返回键回到这里继续看）
+        b.btnBack.setOnClickListener { openLibrary() }
         b.btnThumbs.setOnClickListener { showThumbMap() }
         b.btnColor.setOnClickListener { showColorMenu() }
         b.btnCrop.setOnClickListener { showCropMenu() }
@@ -1171,13 +1176,18 @@ class ReaderActivity : AppCompatActivity() {
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 0 -> showJumpDialog()
-                1 -> finish()
+                1 -> openLibrary()
                 3 -> startExport()
                 2 -> showAbout()
             }
             true
         }
         popup.show()
+    }
+
+    /** 打开书库页面；阅读页本身留在任务栈里，从书库按返回就回到这里 */
+    private fun openLibrary() {
+        startActivity(Intent(this, MainActivity::class.java))
     }
 
     /** 精确跳页：数字键盘只在需要时才弹，不再常驻在缩略图面板里 */
