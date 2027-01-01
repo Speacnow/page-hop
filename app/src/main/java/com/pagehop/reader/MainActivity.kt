@@ -79,6 +79,7 @@ class MainActivity : AppCompatActivity() {
             true
         }
         b.btnSelectAll.setOnClickListener { toggleSelectAll() }
+        b.btnBatchFav.setOnClickListener { favoriteSelected() }
         b.btnBatchDelete.setOnClickListener { confirmBatchDelete() }
 
         updateTabs()
@@ -222,12 +223,8 @@ class MainActivity : AppCompatActivity() {
         }
         recentAdapter.submit(
             items = recents,
-            header = "长按某一项可收藏",
-            action = when {
-                selecting -> "取消"
-                recents.isEmpty() -> null
-                else -> "批量管理"
-            },
+            header = if (selecting) "已选 ${selected.size} 项" else null,
+            action = if (selecting) "取消" else null,
             emptyText = "还没有打开过文件\n点上面的按钮选一个 PDF",
         )
         favAdapter.submit(
@@ -239,6 +236,8 @@ class MainActivity : AppCompatActivity() {
         b.batchBar.isVisible = selecting
         val allSelected = recents.isNotEmpty() && selected.size == recents.size
         b.btnSelectAll.text = if (allSelected) "取消全选" else "全选"
+        b.btnBatchFav.isEnabled = selected.isNotEmpty()
+        b.btnBatchFav.text = if (selected.isEmpty()) "收藏" else "收藏 (${selected.size})"
         b.btnBatchDelete.isEnabled = selected.isNotEmpty()
         b.btnBatchDelete.text = if (selected.isEmpty()) "删除" else "删除 (${selected.size})"
     }
@@ -266,24 +265,22 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- 最近打开：长按 → 收藏 / 批量删除 ----------------
 
-    private fun showFavoriteDialog(e: RecentEntry) {
-        val isFav = favorites.any { it.uri == e.uri }
-        AlertDialog.Builder(this)
-            .setTitle(e.name)
-            .setMessage(if (isFav) "已在「我的收藏」里" else "加入「我的收藏」？")
-            .setPositiveButton(if (isFav) "移出收藏" else "收藏") { _, _ ->
-                val cur = Store.favorites(this)
-                if (isFav) {
-                    Store.setFavorites(this, cur.filter { it.uri != e.uri })
-                } else if (cur.none { it.uri == e.uri }) {
-                    // 新收藏放最前面；已收藏过的书在 touchRecent 里只更新页码进度，不改顺序
-                    cur.add(0, e)
-                    Store.setFavorites(this, cur.toList())
-                }
-                refreshHome()
-            }
-            .setNegativeButton("取消", null)
-            .show()
+    /** 把最近打开里勾选的项加入收藏：新收藏排在前面（按最近打开的顺序），已有收藏保持在后 */
+    private fun favoriteSelected() {
+        if (selected.isEmpty()) return
+        val cur = Store.favorites(this)
+        val chosen = recents.filter { it.uri in selected }
+        val newly = chosen.count { e -> cur.none { it.uri == e.uri } }
+        val result = ArrayList<RecentEntry>()
+        chosen.forEach { result.add(it) }
+        cur.forEach { f -> if (result.none { it.uri == f.uri }) result.add(f) }
+        Store.setFavorites(this, result)
+        exitSelection()
+        Toast.makeText(
+            this,
+            if (newly > 0) "已收藏 $newly 项" else "选中的都已在收藏里",
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     private fun enterSelection(preselect: String?) {
@@ -375,11 +372,11 @@ class MainActivity : AppCompatActivity() {
         RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
         private var items: List<RecentEntry> = emptyList()
-        private var header: String = ""
+        private var header: String? = null
         private var action: String? = null
         private var emptyText: String = ""
 
-        fun submit(items: List<RecentEntry>, header: String, action: String?, emptyText: String) {
+        fun submit(items: List<RecentEntry>, header: String?, action: String?, emptyText: String) {
             this.items = items
             this.header = header
             this.action = action
@@ -388,11 +385,13 @@ class MainActivity : AppCompatActivity() {
             notifyDataSetChanged()
         }
 
-        override fun getItemCount(): Int = if (items.isEmpty()) 1 else items.size + 1
+        private val headerCount: Int get() = if (header != null && items.isNotEmpty()) 1 else 0
+
+        override fun getItemCount(): Int = if (items.isEmpty()) 1 else items.size + headerCount
 
         override fun getItemViewType(position: Int): Int = when {
             items.isEmpty() -> TYPE_HINT
-            position == 0 -> TYPE_HEADER
+            position < headerCount -> TYPE_HEADER
             else -> TYPE_ITEM
         }
 
@@ -407,13 +406,11 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             when (holder) {
-                is HeaderVH -> holder.bind(header, action) {
-                    if (!favorite) {
-                        if (selecting) exitSelection() else enterSelection(null)
-                    }
+                is HeaderVH -> holder.bind(header ?: "", action) {
+                    if (!favorite && selecting) exitSelection()
                 }
                 is HintVH -> holder.bind(emptyText)
-                is ItemVH -> holder.bind(items[position - 1], favorite)
+                is ItemVH -> holder.bind(items[position - headerCount], favorite)
             }
         }
     }
@@ -468,7 +465,7 @@ class MainActivity : AppCompatActivity() {
                     if (selecting) toggleSelection(e.uri) else openEntry(e)
                 }
                 itemView.setOnLongClickListener {
-                    if (selecting) toggleSelection(e.uri) else showFavoriteDialog(e)
+                    if (selecting) toggleSelection(e.uri) else enterSelection(e.uri)
                     true
                 }
             }
